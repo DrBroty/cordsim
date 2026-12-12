@@ -33,21 +33,21 @@ import java.util.concurrent.TimeUnit;
  * {@code RestClient.restBuilder(token).build()} is a genuine REST-only client backed by an
  * HTTP {@link discord4j.rest.request.Router} — unlike JDA's {@code JDABuilder}, building it
  * performs no Gateway WebSocket handshake (confirmed against {@code RestClientBuilder.java} at
- * tag {@code 3.3.2}), so the REST checks below never depend on a Gateway connection. (Fauxcord
+ * tag {@code 3.3.2}), so the REST checks below never depend on a Gateway connection. (Cordsim
  * now does implement a Gateway server, exercised separately below; see "Gateway verification".)
  *
  * <h2>Base URL override</h2>
  * {@code Routes.BASE_URL} has no setter, but {@link discord4j.rest.request.RouterOptions}'s
  * {@code discordBaseUrl} field does, and {@code RestClientBuilder.setExtraOptions(...)} lets us
  * rebuild the builder-constructed {@code RouterOptions} with every field copied except
- * {@code discordBaseUrl}, replaced with {@code FAUXCORD_BASE}:
+ * {@code discordBaseUrl}, replaced with {@code CORDSIM_BASE}:
  *
  * <pre>{@code
  * RestClient client = RestClient.restBuilder(rawToken)
  *     .setExtraOptions(o -> new RouterOptions(
  *         o.getAuthorizationScheme(), o.getToken(), o.getReactorResources(),
  *         o.getExchangeStrategies(), o.getResponseTransformers(), o.getGlobalRateLimiter(),
- *         o.getRequestQueueFactory(), FAUXCORD_BASE))
+ *         o.getRequestQueueFactory(), CORDSIM_BASE))
  *     .build();
  * }</pre>
  *
@@ -87,25 +87,25 @@ import java.util.concurrent.TimeUnit;
  * <h2>Gateway verification</h2>
  * Unlike the REST-only {@link RestClient} used above, {@link DiscordClientBuilder} builds a
  * {@link DiscordClient} whose {@code login()} performs a real HELLO → IDENTIFY → READY handshake
- * against Fauxcord's Gateway (WebSocket) endpoint, then confirms a Dispatch event
+ * against Cordsim's Gateway (WebSocket) endpoint, then confirms a Dispatch event
  * ({@code MESSAGE_CREATE}) round-trips through the library's {@code EventDispatcher}. See
  * {@link #verifyGateway(DiscordClient, String)}.
  *
  * <h2>Confirmed Gateway gap: mandatory zlib-stream compression</h2>
- * {@code login()} always times out against Fauxcord with no error surfaced, even though the
- * WebSocket handshake itself succeeds and Fauxcord's server sends HELLO immediately (confirmed
+ * {@code login()} always times out against Cordsim with no error surfaced, even though the
+ * WebSocket handshake itself succeeds and Cordsim's server sends HELLO immediately (confirmed
  * by pointing a plain {@code ws}-library client at the same URL from the same Docker network).
  * The cause is {@code discord4j-gateway}'s {@code GatewayWebsocketHandler}, which unconditionally
  * pipes every inbound frame through {@code ZlibDecompressor#completeMessages} -- regardless of
  * whether compression was actually negotiated -- because {@code compress=zlib-stream} is hardcoded
  * into the connection query params by {@code DefaultGatewayClient}. That decompressor only emits
  * a message once a buffer's trailing 4 bytes match the zlib sync-flush marker
- * ({@code 0x00 0x00 0xFF 0xFF}); Fauxcord sends plain-JSON text frames (documented limitation, see
+ * ({@code 0x00 0x00 0xFF 0xFF}); Cordsim sends plain-JSON text frames (documented limitation, see
  * docs/getting-started.md's Gateway "What it cannot do" list: no ETF/zlib compression), so the
  * marker never appears and the decompressor stalls forever. The frame is received at the
  * transport layer but never surfaces to application code, so {@code login().block()} simply times
  * out. This is a hard requirement on Discord4J's side with no client-side opt-out, so
- * {@code connect-identify-ready} is correctly reported as {@code lib-issue}, not a Fauxcord bug.
+ * {@code connect-identify-ready} is correctly reported as {@code lib-issue}, not a Cordsim bug.
  */
 public class Verify {
 
@@ -207,15 +207,15 @@ public class Verify {
     }
 
     public static void main(String[] args) throws Exception {
-        String fauxcordBase = System.getenv("FAUXCORD_BASE");
-        if (fauxcordBase == null || fauxcordBase.isEmpty()) {
-            fauxcordBase = "http://fauxcord:3000/api/v10/";
+        String cordsimBase = System.getenv("CORDSIM_BASE");
+        if (cordsimBase == null || cordsimBase.isEmpty()) {
+            cordsimBase = "http://cordsim:3000/api/v10/";
         }
-        if (!fauxcordBase.endsWith("/")) {
-            fauxcordBase += "/";
+        if (!cordsimBase.endsWith("/")) {
+            cordsimBase += "/";
         }
         // Derive the origin (scheme://host:port) from the API base for /_mock and /_test calls.
-        String origin = fauxcordBase;
+        String origin = cordsimBase;
         if (origin.endsWith("api/v10/")) {
             origin = origin.substring(0, origin.length() - "api/v10/".length());
         }
@@ -234,7 +234,7 @@ public class Verify {
 
         // RestClientBuilder.build() eagerly base64-decodes the token's first '.'-segment
         // (TokenUtil.getSelfId) and rejects "compat-token" (contains '-', illegal base64), so
-        // substitute FORMAT_VALID_TOKEN instead. Fauxcord only matches the registered string, so
+        // substitute FORMAT_VALID_TOKEN instead. Cordsim only matches the registered string, so
         // this changes nothing server-side.
         ((ObjectNode) setup).put("token", "Bot " + FORMAT_VALID_TOKEN);
         doSetup(http, origin, mapper.writeValueAsString(setup));
@@ -246,7 +246,7 @@ public class Verify {
         long channelId = Long.parseLong(guildNode.get("channels").get(0).get("id").asText());
         String rawToken = token.startsWith("Bot ") ? token.substring("Bot ".length()) : token;
 
-        // Force the router's base URL to Fauxcord — see the class-level javadoc. `origin` is
+        // Force the router's base URL to Cordsim — see the class-level javadoc. `origin` is
         // reassigned above, so it isn't effectively final and can't be captured by the lambda
         // directly; bind it to a final local first.
         final String apiBaseUrl = origin.endsWith("/") ? origin + "api/v10" : origin + "/api/v10";
@@ -307,7 +307,7 @@ public class Verify {
                 .createMessage(channelId, MultipartRequest.ofRequest(
                         MessageCreateRequest.builder().content("compat-bulk-2").build()))
                 .block().id().asLong(), 400000000000000003L);
-        // Fall back to the @everyone role id (== the guild id in Fauxcord) if role creation fails.
+        // Fall back to the @everyone role id (== the guild id in Cordsim) if role creation fails.
         long roleId = attempt(() -> guildService
                 .createGuildRole(guildId, RoleCreateRequest.builder().name("compat-role").build(), null)
                 .block().id().asLong(), guildId);
@@ -664,7 +664,7 @@ public class Verify {
             return message;
         }
         return "Discord4J unconditionally requires zlib-stream Gateway compression (see class "
-                + "javadoc's \"Confirmed Gateway gap\" section), which Fauxcord does not implement; "
+                + "javadoc's \"Confirmed Gateway gap\" section), which Cordsim does not implement; "
                 + "HELLO is never decompressed client-side, so login() times out. Original exception: "
                 + message;
     }
@@ -679,7 +679,7 @@ public class Verify {
     }
 
     /**
-     * Polls the Fauxcord health endpoint until it responds 200 OK, or throws after ~60s.
+     * Polls the Cordsim health endpoint until it responds 200 OK, or throws after ~60s.
      */
     private static void waitHealthy(HttpClient http, String origin) throws Exception {
         for (int i = 0; i < 60; i++) {
@@ -694,12 +694,12 @@ public class Verify {
             }
             Thread.sleep(1000);
         }
-        throw new IllegalStateException("fauxcord did not become healthy");
+        throw new IllegalStateException("cordsim did not become healthy");
     }
 
     /**
      * POSTs the shared setup payload. 200/201 (created) and 409 (already set up by a prior run
-     * against a reused Fauxcord container) both count as success. Retries with backoff on
+     * against a reused Cordsim container) both count as success. Retries with backoff on
      * network errors or unexpected statuses, matching the other verifiers' DoSetup helper, so a
      * transient host I/O hiccup here does not silently leave fixtures missing and corrupt every
      * downstream result with bogus "Unknown Guild"/"Unknown Channel" failures.

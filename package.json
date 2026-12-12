@@ -1,8 +1,9 @@
 {
-  "name": "fauxcord",
+  "name": "cordsim",
   "version": "1.0.0",
   "description": "Discord REST API v10 Mock Server",
   "private": true,
+  "license": "MIT",
   "packageManager": "pnpm@12.28.0",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

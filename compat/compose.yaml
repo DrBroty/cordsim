@@ -1,13 +1,13 @@
-name: fauxcord-compat
+name: cordsim-compat
 
 services:
-  fauxcord:
+  cordsim:
     build:
       context: ..
       dockerfile: Dockerfile
     environment:
       DISABLE_AUTH: "false"
-      BASE_URL: "http://fauxcord:3000"
+      BASE_URL: "http://cordsim:3000"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/_mock/health"]
       interval: 5s
@@ -22,10 +22,10 @@ services:
       context: .
       dockerfile: ./js-discordjs/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10"
     volumes:
       - ./results:/results
 
@@ -34,10 +34,10 @@ services:
       context: .
       dockerfile: ./js-eris/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10"
     volumes:
       - ./results:/results
 
@@ -46,10 +46,10 @@ services:
       context: .
       dockerfile: ./js-oceanic/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10"
     volumes:
       - ./results:/results
 
@@ -60,10 +60,10 @@ services:
       context: .
       dockerfile: ./go-discordgo/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10/"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10/"
     volumes:
       - ./results:/results
 
@@ -72,10 +72,10 @@ services:
       context: .
       dockerfile: ./dotnet-discordnet/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10/"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10/"
     volumes:
       - ./results:/results
 
@@ -84,10 +84,10 @@ services:
       context: .
       dockerfile: ./rust-serenity/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10/"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10/"
     volumes:
       - ./results:/results
 
@@ -96,10 +96,10 @@ services:
       context: .
       dockerfile: ./python-hikari/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10"
     volumes:
       - ./results:/results
 
@@ -108,10 +108,10 @@ services:
       context: .
       dockerfile: ./python-discordpy/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10"
     volumes:
       - ./results:/results
 
@@ -120,10 +120,10 @@ services:
       context: .
       dockerfile: ./python-nextcord/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10"
     volumes:
       - ./results:/results
 
@@ -132,10 +132,10 @@ services:
       context: .
       dockerfile: ./python-pycord/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10"
     volumes:
       - ./results:/results
 
@@ -144,10 +144,10 @@ services:
       context: .
       dockerfile: ./python-interactions/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10"
     volumes:
       - ./results:/results
 
@@ -156,10 +156,10 @@ services:
       context: .
       dockerfile: ./jvm-discord4j/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10"
     volumes:
       - ./results:/results
 
@@ -168,10 +168,10 @@ services:
       context: .
       dockerfile: ./jvm-kord/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10"
     volumes:
       - ./results:/results
 
@@ -180,10 +180,10 @@ services:
       context: .
       dockerfile: ./jvm-jda/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10"
     volumes:
       - ./results:/results
 
@@ -192,10 +192,10 @@ services:
       context: .
       dockerfile: ./rust-twilight/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10"
     volumes:
       - ./results:/results
 
@@ -204,10 +204,10 @@ services:
       context: .
       dockerfile: ./c-concord/Dockerfile
     depends_on:
-      fauxcord:
+      cordsim:
         condition: service_healthy
     environment:
-      FAUXCORD_BASE: "http://fauxcord:3000/api/v10"
+      CORDSIM_BASE: "http://cordsim:3000/api/v10"
     volumes:
       - ./results:/results
 
@@ -218,6 +218,6 @@ services:
 #
 #   verify-<lib>:
 #     build: { context: ., dockerfile: ./<lang>-<lib>/Dockerfile }
-#     depends_on: { fauxcord: { condition: service_healthy } }
-#     environment: { FAUXCORD_BASE: "http://fauxcord:3000/api/v10" }
+#     depends_on: { cordsim: { condition: service_healthy } }
+#     environment: { CORDSIM_BASE: "http://cordsim:3000/api/v10" }
 #     volumes: [ "./results:/results" ]

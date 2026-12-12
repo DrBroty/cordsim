@@ -8,7 +8,7 @@
 // overrides (the *full* base including `/api/v10/`), twilight's `proxy_url`
 // is HOST:PORT ONLY — no scheme, no `/api` path; twilight appends
 // `/api/vN/...` itself and takes http-vs-https as the separate `use_http`
-// bool. So the value handed to `.proxy()` here is `FAUXCORD_BASE` with both
+// bool. So the value handed to `.proxy()` here is `CORDSIM_BASE` with both
 // the scheme and the `/api/v10` suffix stripped; see `bare_host_from` below.
 //
 // CONFIDENCE CAVEAT: unlike rust-serenity (training-data knowledge only),
@@ -32,7 +32,7 @@
 //
 // UNCERTAIN: GET /gateway/bot via `client.gateway().authed().await` is a
 // real bot-authed endpoint per docs.rs, but has not been exercised against
-// Fauxcord in this offline session (recorded as a real call, not n-a).
+// Cordsim in this offline session (recorded as a real call, not n-a).
 
 use serde_json::Value;
 use std::fs;
@@ -98,7 +98,7 @@ struct Report {
 struct Ctx {
     bot: Id<UserMarker>,
     /// A throwaway user id used only as the target of the ban endpoints. It is
-    /// deliberately NOT the bot: Fauxcord's ban implies a kick (it deletes the
+    /// deliberately NOT the bot: Cordsim's ban implies a kick (it deletes the
     /// target's `guild_members` row), so banning `bot` would evict the bot from
     /// the guild and make every later member/role probe 404 with "Unknown
     /// Member". Mirrors rust-serenity's `ban_target` / go-discordgo's
@@ -120,7 +120,7 @@ struct Ctx {
 
 /// Derives the bare origin (scheme+host+port, no path) used for the plain
 /// `reqwest` health-check/setup calls, from the `/api/v10`-suffixed
-/// `FAUXCORD_BASE` used by every other verifier in this repo.
+/// `CORDSIM_BASE` used by every other verifier in this repo.
 fn origin_from(base: &str) -> String {
     let trimmed = base.trim_end_matches('/');
     let trimmed = trimmed.strip_suffix("/api/v10").unwrap_or(trimmed);
@@ -163,7 +163,7 @@ fn gateway_url_from(origin: &str) -> String {
 /// summary (e.g. "gateway event could not be deserialized: event=...") and
 /// omits the wrapped `serde_json::Error`, which is only reachable via
 /// `std::error::Error::source()`. Without walking that chain, the actual
-/// missing/mismatched-field detail needed to tell a genuine Fauxcord bug
+/// missing/mismatched-field detail needed to tell a genuine Cordsim bug
 /// apart from a benign library quirk is lost.
 fn describe_error(err: &(dyn std::error::Error + 'static)) -> String {
     let mut out = err.to_string();
@@ -187,11 +187,11 @@ async fn wait_healthy(client: &reqwest::Client, origin: &str) {
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    eprintln!("fauxcord did not become healthy in time; continuing anyway");
+    eprintln!("cordsim did not become healthy in time; continuing anyway");
 }
 
 /// POSTs the shared setup payload. 200/201 and 409 (already set up by a
-/// prior run against a reused Fauxcord container) both count as success.
+/// prior run against a reused Cordsim container) both count as success.
 /// Retries with backoff on network errors or unexpected statuses, since a
 /// transient hiccup here previously caused setup to fail silently and
 /// produced a wave of bogus "Unknown Guild/Channel" results (see
@@ -236,7 +236,7 @@ async fn do_setup(client: &reqwest::Client, origin: &str, raw: &str) {
 // REST phase above).
 
 /// Runs the Gateway connect + dispatch verification for twilight: opens a
-/// `Shard` against Fauxcord's Gateway (HELLO -> IDENTIFY -> READY), then
+/// `Shard` against Cordsim's Gateway (HELLO -> IDENTIFY -> READY), then
 /// sends a message over REST and confirms a matching MESSAGE_CREATE arrives
 /// over the same shard.
 ///
@@ -244,7 +244,7 @@ async fn do_setup(client: &reqwest::Client, origin: &str, raw: &str) {
 /// `bare_host` (no scheme) and `use_http` are used for the REST client that
 /// dispatches the message, matching `twilight-http`'s `.proxy()` shape.
 /// `token` is the real `"Bot <token>"` string returned by `/_test/setup` —
-/// Fauxcord's Gateway requires a token registered against a real Bot
+/// Cordsim's Gateway requires a token registered against a real Bot
 /// (DISABLE_AUTH is not set for this harness), so a synthetic placeholder
 /// would fail IDENTIFY.
 async fn verify_gateway(
@@ -367,7 +367,7 @@ async fn verify_gateway(
 #[tokio::main]
 async fn main() {
     let base =
-        std::env::var("FAUXCORD_BASE").unwrap_or_else(|_| "http://fauxcord:3000/api/v10".into());
+        std::env::var("CORDSIM_BASE").unwrap_or_else(|_| "http://cordsim:3000/api/v10".into());
     let origin = origin_from(&base);
     let bare_host = bare_host_from(&origin);
 
@@ -414,7 +414,7 @@ async fn main() {
     // legitimately 401s; without disabling the safeguard, that would poison
     // every later probe with a false "token invalid" failure.
     // Cloned before the moves into `.proxy()`/`.token()` below: the Gateway
-    // phase needs the same bare host and real Bot token (Fauxcord's Gateway
+    // phase needs the same bare host and real Bot token (Cordsim's Gateway
     // requires a token registered via /_test/setup — DISABLE_AUTH is not set
     // for this harness) to build its own client and shard config.
     let bare_host_for_gateway = bare_host.clone();
@@ -477,7 +477,7 @@ async fn main() {
         }
     }
 
-    // Role bootstrap: fall back to the guild id, since Fauxcord's
+    // Role bootstrap: fall back to the guild id, since Cordsim's
     // auto-generated @everyone role id == the guild id.
     let mut role = Id::<RoleMarker>::new(guild_id);
     if let Ok(resp) = client.create_role(guild).name("compat-role").await {
@@ -566,7 +566,7 @@ async fn main() {
     // PUT/POST that creates the resource they act on (e.g. ban DELETE/GET
     // before the PUT that creates the ban). Running all non-DELETEs first,
     // then DELETEs last, avoids false "Unknown X" errors from resource-
-    // lifecycle ordering rather than real Fauxcord/library bugs (same fix
+    // lifecycle ordering rather than real Cordsim/library bugs (same fix
     // as every other verifier in this repo).
     let mut ordered = endpoints.clone();
     ordered.sort_by_key(|e| e.method == "DELETE");

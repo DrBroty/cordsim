@@ -15,7 +15,7 @@
 // a raw `HttpClient.get()` on `Route.baseUrl`, not through `RestClient`) and the WebSocket
 // upgrade request `DefaultGateway` issues are ordinary requests built via `HttpRequestBuilder`,
 // so a single `io.ktor.client.plugins.api.createClientPlugin` `onRequest` hook installed on the
-// `HttpClient` handed to `KordBuilder.httpClient` redirects both to Fauxcord — no need for a
+// `HttpClient` handed to `KordBuilder.httpClient` redirects both to Cordsim — no need for a
 // second, gateway-specific override. This differs from the REST phase's raw
 // `HttpRequestPipeline.Before` intercept below because `KordBuilder.build()` internally calls
 // `HttpClient?.configure()`, which clones the client via `.config { }`; a raw pipeline intercept
@@ -23,7 +23,7 @@
 // the client's stored `HttpClientConfig`), whereas an installed plugin is.
 //
 // Kord's `DefaultGateway` defaults to `wss://gateway.discord.gg/?v=.../compress=zlib-stream`,
-// which enables zlib-stream inflate on incoming frames — Fauxcord's Gateway sends plain JSON
+// which enables zlib-stream inflate on incoming frames — Cordsim's Gateway sends plain JSON
 // text frames only (see docs/getting-started.md: no ETF/zlib compression support), so the
 // Gateway phase overrides `KordBuilder.gateways { }` to supply a URL with no `compress`
 // parameter (the host/port are irrelevant, since the plugin above rewrites them regardless).
@@ -32,7 +32,7 @@
 //
 // `KtorRequestHandler.createRequest` builds each request via `url.takeFrom(request.baseUrl)`
 // then appends the route-specific path. `Route.baseUrl` already bakes in `/api/v10`
-// (`"https://discord.com/api/v$REST_VERSION"`), so redirecting to Fauxcord only requires
+// (`"https://discord.com/api/v$REST_VERSION"`), so redirecting to Cordsim only requires
 // rewriting protocol/host/port, not the path. This is done via a Ktor
 // `HttpRequestPipeline.Before` interceptor on a custom `HttpClient(CIO)`, handed to
 // `KtorRequestHandler`'s primary constructor.
@@ -136,7 +136,7 @@ private fun jsonEscape(s: String): String {
 }
 
 /**
- * Polls Fauxcord's `/_mock/health` endpoint until it responds 200 OK, or throws after ~60s.
+ * Polls Cordsim's `/_mock/health` endpoint until it responds 200 OK, or throws after ~60s.
  */
 private fun waitHealthy(http: JavaHttpClient, origin: String) {
     repeat(60) {
@@ -149,12 +149,12 @@ private fun waitHealthy(http: JavaHttpClient, origin: String) {
         }
         Thread.sleep(1000)
     }
-    throw IllegalStateException("fauxcord did not become healthy")
+    throw IllegalStateException("cordsim did not become healthy")
 }
 
 /**
  * POSTs the shared `common/setup.json` payload to `/_test/setup`. 2xx (created) and 409 (already
- * set up by a prior run against a reused Fauxcord container) both count as success. Retries with
+ * set up by a prior run against a reused Cordsim container) both count as success. Retries with
  * backoff on network errors or unexpected statuses, mirroring the other verifiers' `DoSetupAsync`
  * (see e.g. `../dotnet-discordnet/Program.cs`), so a transient hiccup here doesn't silently corrupt
  * every downstream result with bogus "Unknown Guild"/"Unknown Channel" failures.
@@ -185,30 +185,30 @@ private data class GatewayStep(val step: String, val status: String, val note: S
 private data class GatewayResult(val status: String, val steps: List<GatewayStep>)
 
 /**
- * Runs the Gateway HELLO -> IDENTIFY -> READY handshake against Fauxcord using a full `Kord`
+ * Runs the Gateway HELLO -> IDENTIFY -> READY handshake against Cordsim using a full `Kord`
  * instance, then verifies a `MESSAGE_CREATE` dispatch round-trip. See the file header comment
  * for why a `createClientPlugin` (rather than the REST phase's raw pipeline intercept) is used
- * to redirect both the bootstrap REST call and the WebSocket upgrade to Fauxcord.
+ * to redirect both the bootstrap REST call and the WebSocket upgrade to Cordsim.
  */
 private suspend fun verifyGateway(
     token: String,
     channelId: Snowflake,
-    fauxcordProtocol: URLProtocol,
-    fauxcordHost: String,
-    fauxcordPort: Int,
+    cordsimProtocol: URLProtocol,
+    cordsimHost: String,
+    cordsimPort: Int,
 ): GatewayResult {
     val steps = mutableListOf<GatewayStep>()
 
-    val redirectToFauxcord = createClientPlugin("FauxcordRedirect") {
+    val redirectToCordsim = createClientPlugin("CordsimRedirect") {
         onRequest { request, _ ->
-            request.url.protocol = fauxcordProtocol
-            request.url.host = fauxcordHost
-            request.url.port = fauxcordPort
+            request.url.protocol = cordsimProtocol
+            request.url.host = cordsimHost
+            request.url.port = cordsimPort
         }
     }
     val gatewayHttpClient = HttpClient(CIO) {
         expectSuccess = false
-        install(redirectToFauxcord)
+        install(redirectToCordsim)
         install(WebSockets)
         install(HttpTimeout) {
             requestTimeoutMillis = 30_000
@@ -218,7 +218,7 @@ private suspend fun verifyGateway(
     val kord = try {
         Kord(token) {
             httpClient = gatewayHttpClient
-            // Drop the default "compress=zlib-stream" query param — Fauxcord's Gateway sends
+            // Drop the default "compress=zlib-stream" query param — Cordsim's Gateway sends
             // plain JSON text frames only, not zlib-deflated ones (see header comment above).
             // The host/port here are irrelevant: the plugin installed above rewrites them.
             gateways { resources, shards ->
@@ -227,7 +227,7 @@ private suspend fun verifyGateway(
                     DefaultGateway {
                         client = resources.httpClient
                         identifyRateLimiter = rateLimiter
-                        url = "ws://fauxcord/?v=10&encoding=json"
+                        url = "ws://cordsim/?v=10&encoding=json"
                     }
                 }
             }
@@ -276,20 +276,20 @@ private suspend fun verifyGateway(
 fun main() {
     val jsonParser = Json { ignoreUnknownKeys = true }
 
-    var fauxcordBase = System.getenv("FAUXCORD_BASE") ?: "http://fauxcord:3000/api/v10/"
-    if (!fauxcordBase.endsWith("/")) fauxcordBase += "/"
+    var cordsimBase = System.getenv("CORDSIM_BASE") ?: "http://cordsim:3000/api/v10/"
+    if (!cordsimBase.endsWith("/")) cordsimBase += "/"
     // Derive the origin (scheme://host:port) from the API base for /_mock and /_test calls.
-    var origin = fauxcordBase
+    var origin = cordsimBase
     if (origin.endsWith("api/v10/")) origin = origin.removeSuffix("api/v10/")
     origin = origin.trimEnd('/')
 
-    val fauxcordUrl = Url(fauxcordBase)
-    val fauxcordHost = fauxcordUrl.host
-    val fauxcordPort = fauxcordUrl.port
-    val fauxcordProtocol = if (fauxcordUrl.protocol.name == "https") URLProtocol.HTTPS else URLProtocol.HTTP
+    val cordsimUrl = Url(cordsimBase)
+    val cordsimHost = cordsimUrl.host
+    val cordsimPort = cordsimUrl.port
+    val cordsimProtocol = if (cordsimUrl.protocol.name == "https") URLProtocol.HTTPS else URLProtocol.HTTP
 
     // Pin HTTP/1.1: the JDK client's default (HTTP/2 with an h2c upgrade attempt over
-    // plaintext) hangs indefinitely against Fauxcord's plain HTTP/1.1 server — the upgrade
+    // plaintext) hangs indefinitely against Cordsim's plain HTTP/1.1 server — the upgrade
     // is never accepted or rejected, so the response future never completes. This surfaced
     // as waitHealthy() blocking forever in HttpClientImpl.send() with zero output, confirmed
     // via a thread dump (main thread parked in CompletableFuture.get()) and reproduced
@@ -312,7 +312,7 @@ fun main() {
     // (RequestHandler.kt: `unencodedHeader(Authorization, "Bot $token")`), whereas
     // common/setup.json stores the token WITH the "Bot " prefix already. Pass the
     // prefix-stripped token so the outgoing header is `Bot compat-token`, not the
-    // doubly-prefixed `Bot Bot compat-token` (which Fauxcord rejects with 401).
+    // doubly-prefixed `Bot Bot compat-token` (which Cordsim rejects with 401).
     val token = setupJson.getValue("token").jsonPrimitive.content.removePrefix("Bot ").trim()
     val userObj = setupJson.getValue("user").jsonObject
     val botId = Snowflake(userObj.getValue("id").jsonPrimitive.content)
@@ -321,7 +321,7 @@ fun main() {
     val channelObj = guildObj.getValue("channels").jsonArray[0].jsonObject
     val channelId = Snowflake(channelObj.getValue("id").jsonPrimitive.content)
 
-    // Force the ktor HttpClient's target to Fauxcord regardless of what kord-rest would normally
+    // Force the ktor HttpClient's target to Cordsim regardless of what kord-rest would normally
     // send to (the real discord.com host) — see the header comment above for why only
     // protocol/host/port need to change (the /api/v10 path segment is preserved by takeFrom()).
     val ktorClient = HttpClient(CIO) {
@@ -331,9 +331,9 @@ fun main() {
         }
     }
     ktorClient.requestPipeline.intercept(HttpRequestPipeline.Before) {
-        context.url.protocol = fauxcordProtocol
-        context.url.host = fauxcordHost
-        context.url.port = fauxcordPort
+        context.url.protocol = cordsimProtocol
+        context.url.host = cordsimHost
+        context.url.port = cordsimPort
     }
 
     // Primary-constructor call, confirmed exact parameter names/order against
@@ -378,7 +378,7 @@ fun main() {
         try {
             roleId = rest.guild.createGuildRole(guildId) { name = "compat-role" }.id
         } catch (_: Exception) {
-            // fall back: the @everyone role id == the guild id in fauxcord
+            // fall back: the @everyone role id == the guild id in cordsim
         }
         try {
             val wh = rest.webhook.createWebhook(channelId, "compat-wh") {}
@@ -641,7 +641,7 @@ fun main() {
         }
     }
 
-    val gatewayResult = runBlocking { verifyGateway(token, channelId, fauxcordProtocol, fauxcordHost, fauxcordPort) }
+    val gatewayResult = runBlocking { verifyGateway(token, channelId, cordsimProtocol, cordsimHost, cordsimPort) }
 
     File("/results").mkdirs()
     val sb = StringBuilder()

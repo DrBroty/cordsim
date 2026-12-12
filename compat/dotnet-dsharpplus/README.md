@@ -1,7 +1,7 @@
 # DSharpPlus 5.x (nightly) — `⛔blocked`
 
 No runnable verifier is scaffolded here. This file records the research and
-evidence for why DSharpPlus 5.x cannot be pointed at Fauxcord, mirroring the
+evidence for why DSharpPlus 5.x cannot be pointed at Cordsim, mirroring the
 rigor of `jvm-jda/README.md` and `cpp-dpp/README.md`, and extending the
 DSharpPlus 4.x doc-only blocker entry to the 5.x line.
 
@@ -44,7 +44,7 @@ intents).Build()` followed by `client.ConnectAsync()`, which opens the Gateway
 WebSocket; the entity model (guilds, channels, messages) and its
 `*Async` REST wrappers are reached through that connected client. There is no
 documented REST-only client analogous to `Discord.Net.Rest`'s
-`DiscordRestClient`. Fauxcord serves no WebSocket
+`DiscordRestClient`. Cordsim serves no WebSocket
 (`docs/getting-started.md`: "What it cannot do: WebSocket (Gateway /
 real-time notifications)"), so `ConnectAsync()` can never complete — the same
 class of blocker as JDA (`jvm-jda/README.md`).
@@ -62,7 +62,7 @@ DSharpPlus 5.x is recorded as **`⛔blocked`** for all canonical endpoints in
 `compat/common/endpoints.json`. No Dockerfile, build config, or verifier
 script is provided, and no `verify-dsharpplus` service is registered in
 `compat/compose.yaml`, since there is no code path (using DSharpPlus's
-public, documented 5.x API) that reaches a runnable state against Fauxcord.
+public, documented 5.x API) that reaches a runnable state against Cordsim.
 This mirrors how JDA and DPP are handled (evidence-only README, no fake
 verifier).
 
@@ -80,7 +80,7 @@ verifier).
 
 ## Re-evaluation after the Gateway implementation (Issue #106)
 
-After Fauxcord gained a Gateway implementation (#102/#107), we re-checked this verdict.
+After Cordsim gained a Gateway implementation (#102/#107), we re-checked this verdict.
 The `⛔blocked` verdict for DSharpPlus 4.x/5.x rests on two independent
 reasons: (1) the REST base URL is a compile-time `const string`, and (2) a
 Gateway connection is required. Reason (1) has nothing to do with the Gateway

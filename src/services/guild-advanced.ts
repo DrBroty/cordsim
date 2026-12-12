@@ -259,7 +259,7 @@ function toScheduledEvent(db: Database, row: ScheduledEventRow): JsonObject {
     user_count: count,
     privacy_level: row.privacy_level,
     guild_scheduled_event_exceptions: eventExceptions(db, row.id),
-    entity_metadata: parseJson(row.entity_metadata, { location: 'Fauxcord' }),
+    entity_metadata: parseJson(row.entity_metadata, { location: 'Cordsim' }),
   }
 }
 
@@ -290,7 +290,7 @@ export function createGuildScheduledEvent(
       payload.privacy_level ?? 2,
       payload.status ?? 1,
       payload.entity_type ?? 3,
-      JSON.stringify(payload.entity_metadata ?? { location: 'Fauxcord' }),
+      JSON.stringify(payload.entity_metadata ?? { location: 'Cordsim' }),
       payload.image ?? null,
       JSON.stringify(payload.recurrence_rule ?? null)
     )

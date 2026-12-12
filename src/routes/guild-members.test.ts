@@ -436,7 +436,7 @@ describe('PATCH /guilds/:guildId/members/@me', () => {
   // to update its own guild member (nickname etc). Discord.Net's
   // RestGuildUser.ModifyAsync routes to this endpoint when the target is the
   // client's own user — confirmed via a real 404 "Unknown Member" in the
-  // compat/dotnet-discordnet verifier, since Fauxcord previously had no route
+  // compat/dotnet-discordnet verifier, since Cordsim previously had no route
   // for the literal "@me" path segment here (only /members/:userId, which
   // does not special-case "@me").
   let db: Database

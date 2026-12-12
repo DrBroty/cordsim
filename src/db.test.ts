@@ -381,7 +381,7 @@ describe('initializeDatabase', () => {
   it('migrates thread columns onto a legacy channels table that predates thread support', () => {
     // Simulate a database file created before thread support: a `channels`
     // table without any of the thread-related columns.
-    const dir = mkdtempSync(path.join(tmpdir(), 'fauxcord-db-'))
+    const dir = mkdtempSync(path.join(tmpdir(), 'cordsim-db-'))
     const dbPath = path.join(dir, 'legacy.db')
     try {
       const legacy = new BetterSqlite3(dbPath)
@@ -536,7 +536,7 @@ describe('full Discord v10 persistence migration', () => {
   })
 
   it('adds the domain schema while preserving a database from the previous schema', () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'fauxcord-legacy-domain-'))
+    const dir = mkdtempSync(path.join(tmpdir(), 'cordsim-legacy-domain-'))
     const dbPath = path.join(dir, 'legacy.db')
     try {
       const legacy = new BetterSqlite3(dbPath)

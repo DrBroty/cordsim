@@ -22,8 +22,8 @@ assessments based on nextcord being a close, REST-plumbing-preserving fork:
   `https://discord.com/api/v{version}`), under `nextcord.http.Route`. This
   is low-level REST plumbing that a fork focused on adding
   application-command features would have little reason to touch, so we
-  point it at Fauxcord the same way as discord.py:
-  `nextcord.http.Route.BASE = FAUXCORD_BASE`.
+  point it at Cordsim the same way as discord.py:
+  `nextcord.http.Route.BASE = CORDSIM_BASE`.
 * Login (confidence: high): per the same reasoning, `nextcord.Client.login()`
   is assumed to take the bot token *without* the `"Bot "` prefix, matching
   discord.py's convention (this is basic auth plumbing, not a fork-specific
@@ -41,7 +41,7 @@ assessments based on nextcord being a close, REST-plumbing-preserving fork:
   discord.py's `Message.remove_reaction(emoji, member)` internal branching
   (routes to `/@me` whenever `member.id` matches the bot's own id), inherited
   unmodified from the pre-fork codebase. Same `n-a` treatment as
-  compat/python-discordpy/verify.py, same reasoning: Fauxcord's setup only
+  compat/python-discordpy/verify.py, same reasoning: Cordsim's setup only
   registers one user, so the explicit-{user_id} branch cannot be driven
   through the public API without a fabricated id.
 * OAuth2: nextcord's bot `Client` is assumed not to implement the OAuth2
@@ -71,7 +71,7 @@ assessments based on nextcord being a close, REST-plumbing-preserving fork:
   DELETE/GET before the PUT/POST that creates the resource it acts on.
   Running every non-DELETE call first, then all DELETEs last, avoids false
   "Unknown X" errors caused by resource-lifecycle ordering rather than real
-  library/Fauxcord bugs.
+  library/Cordsim bugs.
 * Shared-resource DELETEs (`DELETE /channels/{channel_id}`,
   `DELETE /guilds/{guild_id}/members/{user_id}`,
   `DELETE /guilds/{guild_id}/roles/{role_id}`,
@@ -97,8 +97,8 @@ from nextcord.http import Route
 
 # --- configuration -----------------------------------------------------
 
-FAUXCORD_BASE = os.environ.get("FAUXCORD_BASE", "http://fauxcord:3000/api/v10")
-ORIGIN = re.sub(r"/api/v10$", "", FAUXCORD_BASE)
+CORDSIM_BASE = os.environ.get("CORDSIM_BASE", "http://cordsim:3000/api/v10")
+ORIGIN = re.sub(r"/api/v10$", "", CORDSIM_BASE)
 
 COMMON_DIR = Path(__file__).resolve().parent / "common"
 SETUP = json.loads((COMMON_DIR / "setup.json").read_text(encoding="utf-8"))
@@ -107,7 +107,7 @@ ENDPOINTS = json.loads((COMMON_DIR / "endpoints.json").read_text(encoding="utf-8
 BOT = SETUP["user"]["id"]
 GUILD = SETUP["guilds"][0]["id"]
 CH = SETUP["guilds"][0]["channels"][0]["id"]
-# setup.json's token includes the "Bot " prefix (as Fauxcord's /_test/setup
+# setup.json's token includes the "Bot " prefix (as Cordsim's /_test/setup
 # expects); nextcord's Client.login() is assumed to want the raw token
 # without it, matching discord.py's convention (see module docstring).
 TOKEN = SETUP["token"].removeprefix("Bot ")
@@ -117,14 +117,14 @@ PNG_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
 )
 
-Route.BASE = FAUXCORD_BASE
+Route.BASE = CORDSIM_BASE
 
 
 # --- bootstrap helpers ---------------------------------------------------
 
 
 async def wait_healthy() -> None:
-    """Poll Fauxcord's `/_mock/health` endpoint until it responds ok.
+    """Poll Cordsim's `/_mock/health` endpoint until it responds ok.
 
     Retries up to 60 times, 1 second apart, matching the other verifiers'
     startup wait loop.
@@ -138,14 +138,14 @@ async def wait_healthy() -> None:
             except aiohttp.ClientError:
                 pass  # not up yet
             await asyncio.sleep(1)
-    raise RuntimeError("fauxcord did not become healthy")
+    raise RuntimeError("cordsim did not become healthy")
 
 
 async def do_setup() -> None:
     """POST the shared setup payload.
 
     200/201 (created) and 409 (already set up by a prior run against a
-    reused Fauxcord container) both count as success. Retries with backoff
+    reused Cordsim container) both count as success. Retries with backoff
     on network errors or unexpected statuses, since a transient host I/O
     hiccup here previously left the guild/channel fixtures missing while
     the run proceeded anyway (see js-oceanic/verify.mjs's doSetup
@@ -276,7 +276,7 @@ async def main() -> None:
             pass  # reaction endpoints may still exercise the wire format
 
         # Ban a synthetic, never-a-member user id rather than the bot's own
-        # `member`: Fauxcord removes banned users from `guild_members`
+        # `member`: Cordsim removes banned users from `guild_members`
         # (matching real Discord), so banning the bot itself would kick it
         # out of the test guild and turn every later member/role endpoint
         # into a false "Unknown Member" 404.
@@ -411,7 +411,7 @@ async def main() -> None:
                 None,
                 "assumed (by analogy with discord.py, the pre-fork codebase) that "
                 "Message.remove_reaction(emoji, member) always routes to the /@me variant "
-                "when member.id equals the bot's own id, and Fauxcord's setup only "
+                "when member.id equals the bot's own id, and Cordsim's setup only "
                 "registers one user; there is no way to drive the explicit {user_id} "
                 "branch through the public API without a fabricated id, so not exercised "
                 "to avoid a false result",
@@ -784,7 +784,7 @@ async def main() -> None:
                     ("s",),
                     ("t",),
                 ):
-                    # Confirmed Fauxcord bug: src/gateway/protocol.ts's
+                    # Confirmed Cordsim bug: src/gateway/protocol.ts's
                     # GatewayPayload declares `s`/`t` as optional, and
                     # encodePayload() is plain JSON.stringify(), which drops
                     # `undefined` fields entirely instead of emitting them as
@@ -799,9 +799,9 @@ async def main() -> None:
                     steps.append(
                         {
                             "step": "connect-identify-ready",
-                            "status": "fauxcord-fix",
+                            "status": "cordsim-fix",
                             "note": (
-                                "Fauxcord's Gateway HELLO/Dispatch frames omit the "
+                                "Cordsim's Gateway HELLO/Dispatch frames omit the "
                                 "`s`/`t` keys instead of sending them as null "
                                 "(src/gateway/protocol.ts's encodePayload() relies on "
                                 "JSON.stringify() dropping optional undefined fields); "
@@ -812,7 +812,7 @@ async def main() -> None:
                         }
                     )
                     connect_task.cancel()
-                    return {"status": "fauxcord-fix", "steps": steps}
+                    return {"status": "cordsim-fix", "steps": steps}
                 note = str(connect_exc) if connect_exc is not None else str(err)
                 steps.append(
                     {

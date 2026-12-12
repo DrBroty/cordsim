@@ -14,7 +14,7 @@ compat/js-oceanic/verify.mjs and compat/python-discordpy/verify.py):
   `rest_url` param are documented as overridable to point at a mock/non-
   Discord origin (see hikari's RESTApp/RESTClientImpl API reference:
   https://docs.hikari-py.dev/en/latest/reference/hikari/impl/rest/). We pass
-  `url=FAUXCORD_BASE`, matching that documented contract.
+  `url=CORDSIM_BASE`, matching that documented contract.
 * Client acquisition: `RESTApp` is a factory, not a request client itself.
   `await rest_app.start()` then `async with rest_app.acquire(token, type) as
   rest:` yields the actual `RESTClientImpl`; `rest_app.close()` tears it down.
@@ -41,7 +41,7 @@ compat/js-oceanic/verify.mjs and compat/python-discordpy/verify.py):
   wrapper found on hikari's `RESTClient`; `n-a` rather than guessing.
 * OAuth2: hikari can drive the client_credentials grant end to end via
   `authorize_client_credentials_token(client, secret, scopes)`, which maps to
-  `POST /oauth2/token`. Fauxcord auto-registers unseen `client_id`s, so a
+  `POST /oauth2/token`. Cordsim auto-registers unseen `client_id`s, so a
   throwaway id/secret works without extra bootstrap. The resulting bearer
   token is used to acquire a second, short-lived `TokenType.BEARER` client
   for `fetch_authorization()` (`GET /oauth2/@me`). `fetch_application()`
@@ -88,8 +88,8 @@ import hikari
 
 # --- configuration -----------------------------------------------------
 
-FAUXCORD_BASE = os.environ.get("FAUXCORD_BASE", "http://fauxcord:3000/api/v10")
-ORIGIN = re.sub(r"/api/v10$", "", FAUXCORD_BASE)
+CORDSIM_BASE = os.environ.get("CORDSIM_BASE", "http://cordsim:3000/api/v10")
+ORIGIN = re.sub(r"/api/v10$", "", CORDSIM_BASE)
 
 COMMON_DIR = Path(__file__).resolve().parent / "common"
 SETUP = json.loads((COMMON_DIR / "setup.json").read_text(encoding="utf-8"))
@@ -98,7 +98,7 @@ ENDPOINTS = json.loads((COMMON_DIR / "endpoints.json").read_text(encoding="utf-8
 BOT = SETUP["user"]["id"]
 GUILD = SETUP["guilds"][0]["id"]
 CH = SETUP["guilds"][0]["channels"][0]["id"]
-# setup.json's token includes the "Bot " prefix (as Fauxcord's /_test/setup
+# setup.json's token includes the "Bot " prefix (as Cordsim's /_test/setup
 # expects); hikari's RESTApp.acquire() wants the raw token without it, with
 # the prefix supplied separately via token_type=hikari.TokenType.BOT.
 TOKEN = SETUP["token"].removeprefix("Bot ")
@@ -123,7 +123,7 @@ async def wait_healthy() -> None:
             except aiohttp.ClientError:
                 pass  # not up yet
             await asyncio.sleep(1)
-    raise RuntimeError("fauxcord did not become healthy")
+    raise RuntimeError("cordsim did not become healthy")
 
 
 async def do_setup() -> None:
@@ -164,9 +164,9 @@ async def main() -> None:
     await wait_healthy()
     await do_setup()
 
-    # Point hikari's REST-only client factory at Fauxcord instead of the real
+    # Point hikari's REST-only client factory at Cordsim instead of the real
     # Discord API (see module docstring for the citation on `url=`).
-    rest_app = hikari.RESTApp(url=FAUXCORD_BASE)
+    rest_app = hikari.RESTApp(url=CORDSIM_BASE)
     await rest_app.start()
 
     try:
@@ -735,12 +735,12 @@ async def verify_gateway() -> dict:
     # such shape, so construction itself raises ValueError("Unexpected token
     # format") before any Gateway connection is attempted -- confirmed by
     # constructing hikari.GatewayBot(token="compat-token") directly during
-    # authoring. This is a hikari-specific limitation, not a Fauxcord bug.
+    # authoring. This is a hikari-specific limitation, not a Cordsim bug.
     gateway_intents = hikari.Intents.GUILDS | hikari.Intents.GUILD_MESSAGES | hikari.Intents.MESSAGE_CONTENT
     try:
         bot = hikari.GatewayBot(
             token=TOKEN,
-            rest_url=FAUXCORD_BASE,
+            rest_url=CORDSIM_BASE,
             intents=gateway_intents,
             banner=None,
         )

@@ -5,7 +5,7 @@
 # Usage: run-library-check.sh <library-name> [extra-timeout-seconds] [project-suffix]
 #   e.g. run-library-check.sh oceanic
 #        run-library-check.sh discordgo 900
-#        run-library-check.sh serenity 900 retry2   # project: fauxcord-compat-serenity-retry2
+#        run-library-check.sh serenity 900 retry2   # project: cordsim-compat-serenity-retry2
 #
 # project-suffix: escape hatch for when a previous invocation for the same
 # library might still be alive (see compat/scripts/status-check.sh) but
@@ -13,8 +13,8 @@
 # leftover run can't collide. Omit for the normal case.
 #
 # Behavior:
-#   1. docker compose build fauxcord verify-<lib>   (retried once on timeout)
-#   2. docker compose up -d fauxcord                (waits for healthcheck)
+#   1. docker compose build cordsim verify-<lib>   (retried once on timeout)
+#   2. docker compose up -d cordsim                (waits for healthcheck)
 #   3. docker compose run --rm verify-<lib>         (writes results/<lib>.json)
 #   4. docker compose down -v                       (cleanup, always runs)
 #   5. Prints one summary line + failing endpoints (if any) to stdout.
@@ -23,9 +23,9 @@
 # timeouts (10min build, 5min run) with one retry on timeout (exit 124/143).
 #
 # Compose project isolation: each invocation uses its own project name
-# (`-p fauxcord-compat-<lib>`) instead of the shared default. Otherwise two
+# (`-p cordsim-compat-<lib>`) instead of the shared default. Otherwise two
 # concurrent invocations for different libraries would resolve to the same
-# project/container name for the shared `fauxcord` service, and one
+# project/container name for the shared `cordsim` service, and one
 # invocation's teardown would SIGTERM the other's still-in-use container out
 # from under it -- confirmed as the root cause of a real cross-track failure
 # (discordnet + discordgo run concurrently), not just host I/O contention.
@@ -40,7 +40,7 @@ cd "$COMPAT_DIR"
 BUILD_TIMEOUT="${EXTRA_TIMEOUT:-900}"   # 15 min default (host is I/O-saturated)
 RUN_TIMEOUT=600                          # 10 min for the verifier run itself
 SERVICE="verify-${LIB}"
-PROJECT="fauxcord-compat-${LIB}${PROJECT_SUFFIX:+-${PROJECT_SUFFIX}}"
+PROJECT="cordsim-compat-${LIB}${PROJECT_SUFFIX:+-${PROJECT_SUFFIX}}"
 COMPOSE=(docker compose -p "$PROJECT" -f compose.yaml)
 LOG_DIR="${COMPAT_DIR}/results/_logs"
 mkdir -p "$LOG_DIR"
@@ -85,9 +85,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-log "building fauxcord + ${SERVICE} (project: ${PROJECT})"
+log "building cordsim + ${SERVICE} (project: ${PROJECT})"
 if ! retry_with_timeout "$BUILD_TIMEOUT" "$BUILD_LOG" -- \
-  "${COMPOSE[@]}" build fauxcord "$SERVICE"; then
+  "${COMPOSE[@]}" build cordsim "$SERVICE"; then
   echo "SUMMARY ${LIB}: BUILD_FAILED (see ${BUILD_LOG})"
   exit 1
 fi
@@ -98,7 +98,7 @@ fi
 # the aggregate exit code. Trusting the exit code alone previously let a
 # real serenity compile failure slip through silently, surfacing much later
 # as an opaque RUN_FAILED/timeout. Verify each image was actually tagged.
-for svc_image in "${PROJECT}-fauxcord" "${PROJECT}-${SERVICE}"; do
+for svc_image in "${PROJECT}-cordsim" "${PROJECT}-${SERVICE}"; do
   if [[ -z "$(docker images -q "$svc_image" 2>/dev/null)" ]]; then
     log "image ${svc_image} was not produced despite build reporting success; tail of log:"
     tail -n 40 "$BUILD_LOG"
@@ -107,10 +107,10 @@ for svc_image in "${PROJECT}-fauxcord" "${PROJECT}-${SERVICE}"; do
   fi
 done
 
-log "starting fauxcord (waiting for healthcheck)"
+log "starting cordsim (waiting for healthcheck)"
 if ! retry_with_timeout 300 "${LOG_DIR}/${LIB}-up.log" -- \
-  "${COMPOSE[@]}" up -d --wait fauxcord; then
-  echo "SUMMARY ${LIB}: FAUXCORD_START_FAILED (see ${LOG_DIR}/${LIB}-up.log)"
+  "${COMPOSE[@]}" up -d --wait cordsim; then
+  echo "SUMMARY ${LIB}: CORDSIM_START_FAILED (see ${LOG_DIR}/${LIB}-up.log)"
   exit 1
 fi
 
@@ -145,7 +145,7 @@ const counts = {}
 const failing = []
 for (const r of data.results) {
   counts[r.status] = (counts[r.status] ?? 0) + 1
-  if (r.status === 'fauxcord-fix' || r.status === 'lib-issue') {
+  if (r.status === 'cordsim-fix' || r.status === 'lib-issue') {
     failing.push(`  - [${r.status}] ${r.endpoint}: ${r.note}`)
   }
 }
@@ -154,7 +154,7 @@ const countsStr = Object.entries(counts)
   .join(' ')
 console.log(`SUMMARY ${lib}: ${data.results.length} endpoints, ${countsStr}`)
 if (failing.length) {
-  console.log('Endpoints needing triage (fauxcord-fix / lib-issue):')
+  console.log('Endpoints needing triage (cordsim-fix / lib-issue):')
   console.log(failing.join('\n'))
 }
 NODE

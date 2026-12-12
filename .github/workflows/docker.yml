@@ -92,7 +92,7 @@ jobs:
     with:
       targets: >-
         [
-          { "imageName": "tomacheese/fauxcord", "context": ".", "file": "Dockerfile", "packageName": "fauxcord" }
+          { "imageName": "drbroty/cordsim", "context": ".", "file": "Dockerfile", "packageName": "cordsim" }
         ]
       # Build, push and release only on push; pull request runs only build
       is-merged: ${{ github.event_name == 'push' }}

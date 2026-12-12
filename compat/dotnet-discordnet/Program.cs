@@ -2,7 +2,7 @@
 //
 // Discord.Net.Rest overrides its REST base URL via `DiscordRestConfig.RestClientProvider`,
 // a factory that ignores the URL Discord.Net would normally pass in and always returns a
-// client pointed at Fauxcord instead (see docs/libraries.md). `LoginAsync(TokenType.Bot, token)`
+// client pointed at Cordsim instead (see docs/libraries.md). `LoginAsync(TokenType.Bot, token)`
 // takes the *raw* bot token (no "Bot " prefix); Discord.Net adds the prefix itself.
 //
 // Discord.Net.Rest is an object-model library (like discord.js/Oceanic/discordgo), so each
@@ -44,17 +44,17 @@ using Discord.WebSocket;
 
 var jsonOpts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
 
-var fauxcordBase = Environment.GetEnvironmentVariable("FAUXCORD_BASE");
-if (string.IsNullOrEmpty(fauxcordBase))
+var cordsimBase = Environment.GetEnvironmentVariable("CORDSIM_BASE");
+if (string.IsNullOrEmpty(cordsimBase))
 {
-    fauxcordBase = "http://fauxcord:3000/api/v10/";
+    cordsimBase = "http://cordsim:3000/api/v10/";
 }
-if (!fauxcordBase.EndsWith('/'))
+if (!cordsimBase.EndsWith('/'))
 {
-    fauxcordBase += "/";
+    cordsimBase += "/";
 }
 // Derive the origin (scheme://host:port) from the API base for /_mock and /_test calls.
-var origin = fauxcordBase;
+var origin = cordsimBase;
 if (origin.EndsWith("/api/v10/", StringComparison.Ordinal))
 {
     origin = origin[..^"api/v10/".Length];
@@ -90,11 +90,11 @@ const string PngDataUri =
 // raw character here too.
 var reactionEmoji = new Emoji("👍");
 
-// Force the Rest client's base URL to Fauxcord regardless of what Discord.Net
+// Force the Rest client's base URL to Cordsim regardless of what Discord.Net
 // would normally pass in (the real Discord API URL) — mirrors docs/libraries.md.
 var config = new DiscordRestConfig
 {
-    RestClientProvider = _ => DefaultRestClientProvider.Instance(fauxcordBase),
+    RestClientProvider = _ => DefaultRestClientProvider.Instance(cordsimBase),
 };
 
 var client = new DiscordRestClient(config);
@@ -180,7 +180,7 @@ try
 }
 catch
 {
-    // fall back: the @everyone role id == the guild id in fauxcord
+    // fall back: the @everyone role id == the guild id in cordsim
 }
 
 try
@@ -663,7 +663,7 @@ foreach (var ep in ordered)
 
 // Separate DiscordSocketClient (not the DiscordRestClient used above): exercises the
 // Gateway connect -> IDENTIFY -> READY handshake and a MESSAGE_CREATE dispatch.
-var gatewayResult = await VerifyGatewayAsync(fauxcordBase, channelId.ToString(), rawToken);
+var gatewayResult = await VerifyGatewayAsync(cordsimBase, channelId.ToString(), rawToken);
 
 var report = new Report(
     "Discord.Net.Rest",
@@ -684,7 +684,7 @@ await File.WriteAllTextAsync("/results/discordnet.json", JsonSerializer.Serializ
 Console.WriteLine($"discordnet done: {results.Count(r => r.Status == "pass")}/{results.Count} pass");
 
 /// <summary>
-/// Polls the Fauxcord health endpoint until it responds 200 OK, or throws after ~60s.
+/// Polls the Cordsim health endpoint until it responds 200 OK, or throws after ~60s.
 /// </summary>
 static async Task WaitHealthyAsync(HttpClient http, string origin)
 {
@@ -704,12 +704,12 @@ static async Task WaitHealthyAsync(HttpClient http, string origin)
         }
         await Task.Delay(1000);
     }
-    throw new InvalidOperationException("fauxcord did not become healthy");
+    throw new InvalidOperationException("cordsim did not become healthy");
 }
 
 /// <summary>
 /// POSTs the shared setup payload. 200/201 (created) and 409 (already set up by a prior run
-/// against a reused Fauxcord container) both count as success. Retries with backoff on
+/// against a reused Cordsim container) both count as success. Retries with backoff on
 /// network errors or unexpected statuses, and throws if setup never succeeds, so a transient
 /// hiccup doesn't silently leave fixtures missing and corrupt every downstream result with
 /// bogus "Unknown Guild"/"Unknown Channel" failures.

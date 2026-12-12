@@ -11,7 +11,7 @@ import { REST } from '@discordjs/rest'
 import { Client as DjsClient, GatewayIntentBits } from 'discord.js'
 import { readFileSync, writeFileSync } from 'node:fs'
 
-const BASE = process.env.FAUXCORD_BASE ?? 'http://fauxcord:3000/api/v10'
+const BASE = process.env.CORDSIM_BASE ?? 'http://cordsim:3000/api/v10'
 const ORIGIN = BASE.replace(/\/api\/v10$/, '')
 const setup = JSON.parse(readFileSync('./common/setup.json', 'utf8'))
 const endpoints = JSON.parse(readFileSync('./common/endpoints.json', 'utf8'))
@@ -35,12 +35,12 @@ async function waitHealthy() {
     }
     await new Promise((res) => setTimeout(res, 1000))
   }
-  throw new Error('fauxcord did not become healthy')
+  throw new Error('cordsim did not become healthy')
 }
 
 /**
  * POST the shared setup payload. 200/201 (created) and 409 (already set up
- * by a prior run against a reused Fauxcord container) both count as success.
+ * by a prior run against a reused Cordsim container) both count as success.
  * Retries with backoff on network errors or unexpected statuses; throws if
  * setup never succeeds so a genuine failure is loud instead of silently
  * corrupting every downstream result.
@@ -87,7 +87,7 @@ async function bootstrap() {
   // Banning the bot's own {user_id} would kick it from the guild (matches
   // real Discord: banning implies removal from guild_members), which then
   // 404s every subsequent guild-member endpoint with "Unknown Member" —
-  // a verifier bootstrap bug, not a Fauxcord bug (Fauxcord allows banning an
+  // a verifier bootstrap bug, not a Cordsim bug (Cordsim allows banning an
   // arbitrary/non-member user id, so a dedicated dummy id is a safe target).
   ctx.banUserId = '900000000000000001'
   // endpoints.json orders `GET /guilds/{guild_id}/bans/{user_id}` before the
@@ -113,7 +113,7 @@ async function bootstrap() {
     })
     ctx['{role_id}'] = role.id
   } catch {
-    ctx['{role_id}'] = GUILD // @everyone role id == guild id in fauxcord
+    ctx['{role_id}'] = GUILD // @everyone role id == guild id in cordsim
   }
   try {
     const wh = await rest.post(`/channels/${CH}/webhooks`, {
@@ -446,18 +446,18 @@ async function verifyGateway() {
     // real Discord's Gateway protocol, and resolveBotForIdentify() in
     // src/gateway/server.ts normalizes it against the "Bot "-prefixed
     // bots.token. If IDENTIFY still fails with an authentication error, that
-    // points to a Fauxcord-side regression rather than a discord.js issue.
+    // points to a Cordsim-side regression rather than a discord.js issue.
     const message = String(err?.message ?? err)
     const isAuthFailure = message.includes('Authentication failed')
     steps.push({
       step: 'connect-identify-ready',
-      status: isAuthFailure ? 'fauxcord-fix' : 'lib-issue',
+      status: isAuthFailure ? 'cordsim-fix' : 'lib-issue',
       note: isAuthFailure
-        ? 'Fauxcord gateway IDENTIFY rejected the token; resolveBotForIdentify() (src/gateway/server.ts) normalizes the raw IDENTIFY token against the "Bot "-prefixed bots.token, so a failure here indicates a regression'
+        ? 'Cordsim gateway IDENTIFY rejected the token; resolveBotForIdentify() (src/gateway/server.ts) normalizes the raw IDENTIFY token against the "Bot "-prefixed bots.token, so a failure here indicates a regression'
         : message.slice(0, 300),
     })
     await djs.destroy()
-    return { status: isAuthFailure ? 'fauxcord-fix' : 'lib-issue', steps }
+    return { status: isAuthFailure ? 'cordsim-fix' : 'lib-issue', steps }
   }
 
   try {

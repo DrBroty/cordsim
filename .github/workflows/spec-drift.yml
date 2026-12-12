@@ -3,7 +3,7 @@
 # This workflow fetches the latest Discord OpenAPI spec from the official
 # discord/discord-api-spec repository, compares it against the committed
 # snapshot (spec/openapi.json), and opens a GitHub Issue if differences are
-# found. The issue lists a detailed field-level diff for Fauxcord-implemented
+# found. The issue lists a detailed field-level diff for Cordsim-implemented
 # endpoints and a count-summary for others.
 #
 # Human workflow after an issue is created:
@@ -128,7 +128,7 @@ jobs:
           gh issue create \
             --title "Discord API spec drift detected ($DATE)" \
             --label spec-drift \
-            --assignee book000 \
+            --assignee DrBroty \
             --body-file /tmp/issue-body.md
 
       - name: Log skipped (open issue exists)

@@ -1,6 +1,6 @@
 /**
  * @file spec-contract.test.ts
- * @description Contract tests that validate Fauxcord's mock responses against the
+ * @description Contract tests that validate Cordsim's mock responses against the
  * committed Discord OpenAPI spec snapshot (`spec/openapi.json`).
  *
  * These tests use Ajv (JSON Schema 2020-12 mode) to compile and validate the

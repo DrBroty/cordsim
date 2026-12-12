@@ -1,6 +1,6 @@
 # Test Control API
 
-These are endpoints specific to Fauxcord.
+These are endpoints specific to Cordsim.
 Use them to set up your test environment, inspect data, and reset state.
 
 > **No authentication required** — these endpoints can be called without an Authorization header.
@@ -107,7 +107,7 @@ curl http://localhost:3000/_test/messages/333333333333333333
   "messages": [
     {
       "id": "1513052391153471489",
-      "content": "Hello, Fauxcord!",
+      "content": "Hello, Cordsim!",
       "author_token": "Bot mytoken",
       "created_at": "2026-06-07 10:00:00"
     }
@@ -284,7 +284,7 @@ Message and application attachment responses contain a public `url` and `proxy_u
 curl http://localhost:3000/_mock/attachments/333333333333333333/1513052391153471489/proof.txt
 ```
 
-The response uses the uploaded file's content type and returns the original bytes. An attachment that does not exist returns `404` with Fauxcord's standard error response.
+The response uses the uploaded file's content type and returns the original bytes. An attachment that does not exist returns `404` with Cordsim's standard error response.
 
 ---
 

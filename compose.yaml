@@ -2,7 +2,7 @@ services:
   discord-mock:
     build: .
     # Or pull from ghcr.io:
-    # image: ghcr.io/tomacheese/fauxcord:latest
+    # image: ghcr.io/drbroty/cordsim:latest
     ports:
       - "3000:3000"
     environment:

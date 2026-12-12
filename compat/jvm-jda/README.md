@@ -9,9 +9,9 @@ written to `compat/results/jda.json`.
 ## History: why this was previously blocked
 
 JDA was originally recorded as `⛔blocked` because `JDABuilder.build()`'s
-login sequence opens a real Gateway WebSocket, and Fauxcord did not implement
+login sequence opens a real Gateway WebSocket, and Cordsim did not implement
 the Gateway at the time. That blocker was resolved by the Gateway (WebSocket)
-implementation landing in Fauxcord (Issue #102 / PR #107); this Issue (#106)
+implementation landing in Cordsim (Issue #102 / PR #107); this Issue (#106)
 re-verified JDA against the now-available Gateway and unblocked it.
 
 The REST-layer base URL was never the issue — JDA 5.x+'s
@@ -22,7 +22,7 @@ of mocked-backend use case.
 ## Connecting
 
 ```java
-RestConfig restConfig = new RestConfig().setBaseUrl(fauxcordBaseUrl);
+RestConfig restConfig = new RestConfig().setBaseUrl(cordsimBaseUrl);
 JDA jda = JDABuilder.createLight(token)
     .setRestConfig(restConfig)
     .setSessionController(new SessionControllerAdapter())
@@ -31,7 +31,7 @@ jda.awaitReady();
 ```
 
 `awaitReady()` blocks until the Gateway session reaches `READY` — this now
-completes successfully against Fauxcord's Gateway implementation.
+completes successfully against Cordsim's Gateway implementation.
 
 ## Gateway verification
 
@@ -49,11 +49,11 @@ Dispatch-event round trip (send a message via REST, assert it arrives via
 }
 ```
 
-### Fauxcord bugs found and fixed during this verification
+### Cordsim bugs found and fixed during this verification
 
 Getting `dispatch-message-create` to pass required fixing two independent
-Fauxcord Gateway dispatch gaps (real Discord always sends both of these on
-guild-channel `MESSAGE_CREATE`/`MESSAGE_UPDATE`, but Fauxcord omitted them):
+Cordsim Gateway dispatch gaps (real Discord always sends both of these on
+guild-channel `MESSAGE_CREATE`/`MESSAGE_UPDATE`, but Cordsim omitted them):
 
 1. **Missing `guild_id`** — added in `src/gateway/subscribe.ts` /
    `src/services/messages.ts`.
@@ -81,19 +81,19 @@ libraries):
    before considering the session ready; an empty list made JDA think there
    was nothing to wait for. Fixed in `src/gateway/server.ts`.
 
-## Remaining `❌→lib` findings (JDA-side, not fixed in Fauxcord)
+## Remaining `❌→lib` findings (JDA-side, not fixed in Cordsim)
 
 | Endpoint | Symptom | Assessment |
 |---|---|---|
-| `GET /guilds/{guild_id}/bans/{user_id}` | `ErrorResponseException: 10026: Unknown Ban` | JDA-side error-response handling; several other libraries (Discord4J, Kord, Concord) show the same `❌→lib` pattern on this row while the majority (discord.py, hikari, Discord.Net, Serenity, ...) pass — consistent with a library-side quirk, not a Fauxcord bug. |
-| `DELETE /channels/{channel_id}/messages/pins/{message_id}` | `ErrorResponseException: 10008: Unknown Message` | JDA is the only non-blocked library that attempts the new pins API's unpin call in the verifier's test sequence (most others only cover the legacy `/pins/{message_id}` route, shown as `N/A` for this row); Fauxcord's own route returns 204 unconditionally, so this reflects the verifier's message-lifecycle ordering interacting with JDA's `Message#unpin()`, not a Fauxcord response defect. |
+| `GET /guilds/{guild_id}/bans/{user_id}` | `ErrorResponseException: 10026: Unknown Ban` | JDA-side error-response handling; several other libraries (Discord4J, Kord, Concord) show the same `❌→lib` pattern on this row while the majority (discord.py, hikari, Discord.Net, Serenity, ...) pass — consistent with a library-side quirk, not a Cordsim bug. |
+| `DELETE /channels/{channel_id}/messages/pins/{message_id}` | `ErrorResponseException: 10008: Unknown Message` | JDA is the only non-blocked library that attempts the new pins API's unpin call in the verifier's test sequence (most others only cover the legacy `/pins/{message_id}` route, shown as `N/A` for this row); Cordsim's own route returns 204 unconditionally, so this reflects the verifier's message-lifecycle ordering interacting with JDA's `Message#unpin()`, not a Cordsim response defect. |
 
 ## Running the verifier
 
 ```bash
 cd compat
-docker compose build fauxcord verify-jda
-docker compose up --abort-on-container-exit fauxcord verify-jda
+docker compose build cordsim verify-jda
+docker compose up --abort-on-container-exit cordsim verify-jda
 cat results/jda.json
 ```
 

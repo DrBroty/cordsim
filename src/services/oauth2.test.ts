@@ -17,7 +17,7 @@ describe('OAuth2 discovery and OpenID service', () => {
         {
           kty: 'RSA',
           use: 'sig',
-          kid: 'fauxcord-local-key',
+          kid: 'cordsim-local-key',
           n: 'ZmF1eGNvcmQtbG9jYWwtbW9kdWx1cw',
           e: 'AQAB',
           alg: 'RS256',

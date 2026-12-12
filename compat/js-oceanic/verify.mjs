@@ -1,7 +1,7 @@
 // Oceanic.js compatibility verifier.
 //
 // Unlike Eris, Oceanic.js's RequestHandler accepts a full `baseURL` (protocol
-// + host + port), so it can be pointed at plain-HTTP Fauxcord directly.
+// + host + port), so it can be pointed at plain-HTTP Cordsim directly.
 //
 // Oceanic is an object-model library (not a thin REST client), so each
 // endpoint is mapped to its concrete high-level method under
@@ -13,7 +13,7 @@
 import { Client } from 'oceanic.js'
 import { readFileSync, writeFileSync } from 'node:fs'
 
-const BASE = process.env.FAUXCORD_BASE ?? 'http://fauxcord:3000/api/v10'
+const BASE = process.env.CORDSIM_BASE ?? 'http://cordsim:3000/api/v10'
 const ORIGIN = BASE.replace(/\/api\/v10$/, '')
 const setup = JSON.parse(readFileSync('./common/setup.json', 'utf8'))
 const endpoints = JSON.parse(readFileSync('./common/endpoints.json', 'utf8'))
@@ -44,12 +44,12 @@ async function waitHealthy() {
     }
     await new Promise((res) => setTimeout(res, 1000))
   }
-  throw new Error('fauxcord did not become healthy')
+  throw new Error('cordsim did not become healthy')
 }
 
 /**
  * POST the shared setup payload. 200/201 (created) and 409 (already set up
- * by a prior run against a reused Fauxcord container) both count as success.
+ * by a prior run against a reused Cordsim container) both count as success.
  * Retries with backoff on network errors or unexpected statuses; throws if
  * setup never succeeds so a genuine failure is loud instead of silently
  * corrupting every downstream result.
@@ -107,7 +107,7 @@ try {
   // Bootstrap a real thread so the thread-member endpoints operate on an
   // actual thread channel rather than the plain parent channel (a
   // thread-member add/remove/list on a non-thread channel 404s as "Unknown
-  // Channel" in real Discord and in Fauxcord).
+  // Channel" in real Discord and in Cordsim).
   const threadSourceMsg = await rest.channels.createMessage(CH, {
     content: 'compat-thread-source',
   })
@@ -133,7 +133,7 @@ try {
   const role = await rest.guilds.createRole(GUILD, { name: 'compat-role' })
   ROLE = role.id
 } catch {
-  // fall back: @everyone role id == guild id in fauxcord
+  // fall back: @everyone role id == guild id in cordsim
 }
 try {
   const wh = await rest.webhooks.create(CH, { name: 'compat-wh' })
@@ -422,7 +422,7 @@ const calls = {
 // The canonical endpoint order runs some DELETE/GET calls before the PUT/POST
 // that creates the resource they act on. Running all non-DELETEs first, then
 // DELETEs last, avoids false "Unknown X" errors from resource-lifecycle
-// ordering rather than real Fauxcord/library bugs.
+// ordering rather than real Cordsim/library bugs.
 const ordered = [...endpoints].sort(
   (a, b) => (a.method === 'DELETE') - (b.method === 'DELETE')
 )
@@ -467,7 +467,7 @@ async function verifyOceanicGateway() {
   })
 
   // Oceanic's own docs warn that an unhandled 'error' event throws and can
-  // kill the process, so give it a sink. Separately, Fauxcord's mock READY
+  // kill the process, so give it a sink. Separately, Cordsim's mock READY
   // payload has no `application` field; Oceanic's Shard._ready constructs a
   // ClientApplication from `d.application` and throws synchronously when
   // it's missing. That throw happens inside the ws 'message' event handler,

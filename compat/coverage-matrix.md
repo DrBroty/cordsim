@@ -1,7 +1,7 @@
 # Coverage Matrix
 
 Rows = endpoints (see `common/endpoints.json`). Columns = libraries (see spec §3).
-Cells: `✅` high-level OK · `N/A` no high-level API (evidence) · `❌→fix` Fauxcord bug fixed (link) · `❌→lib` library-side issue (evidence) · `⛔blocked` cannot target Fauxcord (evidence) · `-` not yet run.
+Cells: `✅` high-level OK · `N/A` no high-level API (evidence) · `❌→fix` Cordsim bug fixed (link) · `❌→lib` library-side issue (evidence) · `⛔blocked` cannot target Cordsim (evidence) · `-` not yet run.
 
 Acceptance: every `N/A`/`⛔blocked` has an evidence note below the table; every endpoint row has ≥1 `✅` (or `❌→fix`). No `-` (not-yet-run) cells remain — discord.js, Oceanic, discordgo, and Concord have all been re-run against the full 87-endpoint set, including `PATCH /guilds/{guild_id}/members/@me`.
 
@@ -99,7 +99,7 @@ Acceptance: every `N/A`/`⛔blocked` has an evidence note below the table; every
 
 Full per-row reasoning lives in each verifier's own result file / evidence
 notes (`results/<lib>.json`, `verify.*`); this section summarizes each
-library's overall result and links out to any genuine Fauxcord bug it
+library's overall result and links out to any genuine Cordsim bug it
 surfaced.
 
 ### Per-library summary
@@ -109,22 +109,22 @@ surfaced.
 | discord.js | native `REST` option | 81 ✅ / 6 N/A / 0 lib-issue | All 28 original findings were verifier bugs — see [triage](#discordjs--oceanic-verifier-triage) |
 | Eris | ❌ hardcodes HTTPS:443 | ⛔ blocked | `js-eris/verify.mjs`; `results/eris.json` |
 | Oceanic | fully overridable | 67 ✅ / 20 N/A / 0 lib-issue | Same verifier bugs as discord.js — see [triage](#discordjs--oceanic-verifier-triage). 2 new `❌→lib` rows on re-run, suspected verifier flakiness, unconfirmed (cells left unchanged) |
-| discord.py | `Route.BASE` (+ `DiscordWebSocket.DEFAULT_GATEWAY` for Gateway) | 63 ✅ / 18 N/A / 6 lib-issue | `❌→lib` = discord.py-side strictness. Gateway required a verifier fix — see [bugs table](#fauxcord-bugs-found-and-fixed) |
+| discord.py | `Route.BASE` (+ `DiscordWebSocket.DEFAULT_GATEWAY` for Gateway) | 63 ✅ / 18 N/A / 6 lib-issue | `❌→lib` = discord.py-side strictness. Gateway required a verifier fix — see [bugs table](#cordsim-bugs-found-and-fixed) |
 | Nextcord (discord.py fork) | `nextcord.http.Route.BASE` | 61 ✅ / 18 N/A / 8 lib-issue | `❌→lib` = library-side |
 | Pycord (discord.py fork) | `discord.http.Route.BASE` | 51 ✅ / 18 N/A / 18 lib-issue | `❌→lib` = library-side |
-| hikari | `hikari.RESTApp(url=...)` | 66 ✅ / 11 N/A / 10 lib-issue | 2 Fauxcord bugs found — see [bugs table](#fauxcord-bugs-found-and-fixed). Rest = hikari-side. Gateway `❌→lib`: client-side token-shape pre-validation rejects the harness's synthetic token |
+| hikari | `hikari.RESTApp(url=...)` | 66 ✅ / 11 N/A / 10 lib-issue | 2 Cordsim bugs found — see [bugs table](#cordsim-bugs-found-and-fixed). Rest = hikari-side. Gateway `❌→lib`: client-side token-shape pre-validation rejects the harness's synthetic token |
 | interactions.py | `interactions.api.http.route.Route.BASE` | 66 ✅ / 14 N/A / 7 lib-issue | `❌→lib` = library-side |
 | discordgo | `EndpointAPI` + per-resource vars | 73 ✅ / 14 N/A / 0 lib-issue | Verifier fixture-contamination bug fixed (`go-discordgo/verify.go`) |
-| Discord.Net | `RestClientProvider` | 62 ✅ / 25 N/A / 0 lib-issue | 3 Fauxcord bugs found — see [bugs table](#fauxcord-bugs-found-and-fixed) |
+| Discord.Net | `RestClientProvider` | 62 ✅ / 25 N/A / 0 lib-issue | 3 Cordsim bugs found — see [bugs table](#cordsim-bugs-found-and-fixed) |
 | DSharpPlus 5.x | ❌ compile-time `const string`, needs Gateway | ⛔ blocked | No verifier; `dotnet-dsharpplus/README.md` |
 | DSharpPlus 4.x | ❌ same mechanism | ⛔ blocked | No verifier; README follow-up tracked |
-| JDA | `RestConfig#setBaseUrl` (Gateway now supported) | 62 ✅ / 23 N/A / 2 lib-issue | 2 Fauxcord Gateway dispatch bugs found — see [bugs table](#fauxcord-bugs-found-and-fixed). `❌→lib` = JDA-side; see `jvm-jda/README.md` |
-| Discord4J | `RouterOptions.discordBaseUrl` | 61 ✅ / 25 N/A / 1 lib-issue | High N/A: 3.2.6's `ChannelService` lacks several high-level methods. Gateway `❌→lib`: requires zlib-stream compression, which Fauxcord does not implement |
+| JDA | `RestConfig#setBaseUrl` (Gateway now supported) | 62 ✅ / 23 N/A / 2 lib-issue | 2 Cordsim Gateway dispatch bugs found — see [bugs table](#cordsim-bugs-found-and-fixed). `❌→lib` = JDA-side; see `jvm-jda/README.md` |
+| Discord4J | `RouterOptions.discordBaseUrl` | 61 ✅ / 25 N/A / 1 lib-issue | High N/A: 3.2.6's `ChannelService` lacks several high-level methods. Gateway `❌→lib`: requires zlib-stream compression, which Cordsim does not implement |
 | Javacord | ❌ hardcoded domain, needs Gateway | ⛔ blocked | No verifier; `jvm-javacord/README.md` |
-| Kord | Ktor `HttpRequestPipeline.Before` | 68 ✅ / 17 N/A / 2 lib-issue | 1 Fauxcord bug found — see [bugs table](#fauxcord-bugs-found-and-fixed). Rest probes non-existent entities (404). Gateway `❌→lib`: client-side token-shape pre-validation rejects the harness's synthetic token |
-| Serenity | `HttpBuilder::proxy(url)` | 71 ✅ / 16 N/A / 0 lib-issue | 1 Fauxcord bug found — see [bugs table](#fauxcord-bugs-found-and-fixed) |
-| Twilight | `ClientBuilder::proxy(host, use_http)` | 72 ✅ / 13 N/A / 2 lib-issue | `❌→lib` = Twilight deserializer stricter than spec (Serenity/Kord decode fine; passes contract tests). Gateway required a genuine Fauxcord fix — see [bugs table](#fauxcord-bugs-found-and-fixed) |
-| Concord | `struct discord_config.base_url` | 53 ✅ / 16 N/A / 18 lib-issue | 1 Fauxcord bug found — see [bugs table](#fauxcord-bugs-found-and-fixed). Rest = Concord JSON-codec failures. Gateway `❌→lib`: sends IDENTIFY `intents` as a JSON string instead of a number |
+| Kord | Ktor `HttpRequestPipeline.Before` | 68 ✅ / 17 N/A / 2 lib-issue | 1 Cordsim bug found — see [bugs table](#cordsim-bugs-found-and-fixed). Rest probes non-existent entities (404). Gateway `❌→lib`: client-side token-shape pre-validation rejects the harness's synthetic token |
+| Serenity | `HttpBuilder::proxy(url)` | 71 ✅ / 16 N/A / 0 lib-issue | 1 Cordsim bug found — see [bugs table](#cordsim-bugs-found-and-fixed) |
+| Twilight | `ClientBuilder::proxy(host, use_http)` | 72 ✅ / 13 N/A / 2 lib-issue | `❌→lib` = Twilight deserializer stricter than spec (Serenity/Kord decode fine; passes contract tests). Gateway required a genuine Cordsim fix — see [bugs table](#cordsim-bugs-found-and-fixed) |
+| Concord | `struct discord_config.base_url` | 53 ✅ / 16 N/A / 18 lib-issue | 1 Cordsim bug found — see [bugs table](#cordsim-bugs-found-and-fixed). Rest = Concord JSON-codec failures. Gateway `❌→lib`: sends IDENTIFY `intents` as a JSON string instead of a number |
 | DPP | ❌ hardcoded transport | ⛔ blocked | No verifier; `cpp-dpp/README.md` |
 | Sleepy Discord | ❌ hardcoded host/scheme | ⛔ blocked | No verifier; `cpp-sleepy/README.md` |
 
@@ -132,7 +132,7 @@ surfaced.
 
 All 28 originally-reported `❌→lib` findings in both `js-discordjs/verify.mjs`
 and `js-oceanic/verify.mjs` were triaged per the Task 27 protocol and turned
-out to be verifier bootstrap/design bugs, not genuine Fauxcord or library
+out to be verifier bootstrap/design bugs, not genuine Cordsim or library
 bugs: a 401-cascade on a shared `REST` instance, thread-member endpoints
 targeting a plain channel instead of a real thread, self-targeted
 BAN/member-removal calls that kicked the bot out of the shared test guild,
@@ -141,7 +141,7 @@ endpoints structurally incompatible with a Bot token. All were fixed
 directly in the verifier scripts (not recorded as `❌→fix`/`❌→lib`, per Task
 27 policy for verifier-side bugs).
 
-### Fauxcord bugs found and fixed
+### Cordsim bugs found and fixed
 
 | Bug | Found via | Symptom | Fix |
 |---|---|---|---|
@@ -185,12 +185,12 @@ usable Gateway client (same blocker as the REST table, or Gateway-specific)
 | Discord.Net | ✅ pass | `results/discordnet.json` |
 | DSharpPlus 5.x | ⛔ blocked | Same REST-level blocker (compile-time `const string` base URL); Gateway needs the base URL too |
 | DSharpPlus 4.x | ⛔ blocked | Same mechanism |
-| JDA | ✅ pass | `results/jda.json` — required 3 Fauxcord Gateway dispatch bugs to be fixed first, see [bugs table](#fauxcord-bugs-found-and-fixed) |
-| Discord4J | ❌→lib | `results/discord4j.json` — unconditionally requires zlib-stream Gateway compression (see `jvm-discord4j`'s verifier class javadoc), which Fauxcord does not implement; HELLO is never decompressed client-side and `login()` times out |
+| JDA | ✅ pass | `results/jda.json` — required 3 Cordsim Gateway dispatch bugs to be fixed first, see [bugs table](#cordsim-bugs-found-and-fixed) |
+| Discord4J | ❌→lib | `results/discord4j.json` — unconditionally requires zlib-stream Gateway compression (see `jvm-discord4j`'s verifier class javadoc), which Cordsim does not implement; HELLO is never decompressed client-side and `login()` times out |
 | Javacord | ⛔ blocked | Same REST-level blocker (hardcoded domain); also requires a full Gateway login to do anything useful |
 | Kord | ❌→lib | `results/kord.json` — rejects the harness's non-Discord-shaped test token (`Malformed bot token: 'compat-token'`) before connecting |
 | Serenity | ✅ pass | `results/serenity.json` |
-| Twilight | ✅ pass | `results/twilight.json` — required a genuine Fauxcord bug fix first, see [bugs table](#fauxcord-bugs-found-and-fixed) |
+| Twilight | ✅ pass | `results/twilight.json` — required a genuine Cordsim bug fix first, see [bugs table](#cordsim-bugs-found-and-fixed) |
 | Concord | ❌→lib | `results/concord.json` — sends IDENTIFY `intents` as a JSON string instead of a number, so the mock's Gateway never accepts the connection |
 | DPP | ⛔ blocked | Same REST-level blocker (hardcoded transport) |
 | Sleepy Discord | ⛔ blocked | Same REST-level blocker (hardcoded host/scheme) |
@@ -198,7 +198,7 @@ usable Gateway client (same blocker as the REST table, or Gateway-specific)
 **Summary**: 11 of 16 testable libraries pass Gateway verification cleanly
 (discord.js, Oceanic, discord.py, Nextcord, Pycord, interactions.py,
 discordgo, Discord.Net, JDA, Serenity, Twilight); 4 fail on library-side
-issues unrelated to Fauxcord (hikari/Kord token-shape pre-validation,
+issues unrelated to Cordsim (hikari/Kord token-shape pre-validation,
 Discord4J's mandatory zlib-stream compression, Concord's intents wire-format
 bug); the remaining 5 (Eris, DSharpPlus 4.x/5.x, Javacord, DPP, Sleepy
 Discord) inherit the same REST-level blocker and were never expected to

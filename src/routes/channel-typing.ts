@@ -1,7 +1,7 @@
 /**
  * Channel typing indicator API routing
  *
- * Implements the trigger-typing-indicator endpoint. Fauxcord has no Gateway,
+ * Implements the trigger-typing-indicator endpoint. Cordsim has no Gateway,
  * so this records the latest indicator without simulating its expiry.
  */
 

@@ -10,10 +10,10 @@
  * 1. Base URL is runtime-overridable via `struct discord_config.base_url`
  *    (include/discord.h). It defaults to `DISCORD_API_BASE_URL`, which
  *    already includes the `/api/v10` suffix, so the override must too, with
- *    no trailing slash: `base_url = "http://<FAUXCORD_ORIGIN>/api/v10"`.
+ *    no trailing slash: `base_url = "http://<CORDSIM_ORIGIN>/api/v10"`.
  *
  * 2. `discord_from_config()` performs a synchronous GET /users/@me during
- *    init (test/unit-base-url.c), so Fauxcord's `/_test/setup` call MUST
+ *    init (test/unit-base-url.c), so Cordsim's `/_test/setup` call MUST
  *    complete before it's invoked, or client construction fails (NULL).
  *
  * 3. Token format: NO "Bot " prefix in `discord_config.token` — Concord
@@ -48,7 +48,7 @@
  *    discord_execute_webhook) and walks the params as an emoji, dereferencing
  *    the `content` string bytes as a snowflake array (verified under gdb).
  *    Purely client-side (no HTTP ever issued), so it's a Concord defect, not
- *    Fauxcord's. Because the crash aborts the whole process,
+ *    Cordsim's. Because the crash aborts the whole process,
  *    discord_execute_webhook is NOT invoked here: "POST /webhooks/{id}/{token}"
  *    is recorded as a lib-issue with this root cause, and the
  *    webhook-authored-message rows become n-a (no message id captured).
@@ -61,13 +61,13 @@
  *    genuinely stringifies to dodge 64-bit precision loss in JSON. But the
  *    Gateway's `intents` field is documented by Discord as a plain integer,
  *    never a string, so Concord's generic reuse of the string-bitmask codec
- *    for this field is non-conformant. Fauxcord's IDENTIFY validation
+ *    for this field is non-conformant. Cordsim's IDENTIFY validation
  *    (`isIdentifyData()` in src/gateway/server.ts) requires `intents` to be
  *    a JS number per the real Gateway protocol, so it rejects the payload
  *    and closes with 4004 (Authentication failed) — a correct rejection of
  *    a malformed payload, not an authentication problem. Root cause
  *    confirmed by temporarily logging the raw IDENTIFY payload received by
- *    Fauxcord. Recorded as lib-issue; Fauxcord's protocol-conformant
+ *    Cordsim. Recorded as lib-issue; Cordsim's protocol-conformant
  *    validation is not relaxed to accommodate this.
  *
  * ============================================================================
@@ -89,7 +89,7 @@
  *
  * UNCERTAIN markers are placed inline at the few call sites where runtime
  * behaviour could not be verified without running the built binary against
- * Fauxcord.
+ * Cordsim.
  */
 
 #include <ctype.h>
@@ -109,7 +109,7 @@
  * the other verifiers' bare "compat-token" cannot be used here. This is
  * Concord's own upstream test dummy (test/test-client.h's TEST_DUMMY_TOKEN);
  * its first segment decodes to the bot user id 100000000000000001, matching
- * the fixture below. Fauxcord only matches the registered string, so this
+ * the fixture below. Cordsim only matches the registered string, so this
  * changes nothing server-side. */
 #define BOT_TOKEN                                                            \
     "MTAwMDAwMDAwMDAwMDAwMDAx.G4bZ9X."                                       \
@@ -269,7 +269,7 @@ write_report(const char *version, const char *gw_status,
 
 /* ---------------------------------------------------------------------- */
 /* Bootstrap HTTP helpers (libcurl) — used only for /_mock/health and
- * /_test/setup, i.e. Fauxcord's own test-control API, not Discord's REST
+ * /_test/setup, i.e. Cordsim's own test-control API, not Discord's REST
  * API. All actual Discord REST calls below go through libdiscord.        */
 /* ---------------------------------------------------------------------- */
 
@@ -313,7 +313,7 @@ wait_healthy(const char *origin)
  *
  * Mirrors compat/go-discordgo/verify.go's doSetup(): retries with backoff
  * on network errors or unexpected statuses, treats 2xx and 409 (already
- * set up by a prior run against a reused Fauxcord container) as success,
+ * set up by a prior run against a reused Cordsim container) as success,
  * and aborts loudly if setup never succeeds — a silent failure here would
  * leave the guild/channel fixtures missing while every downstream call
  * fails with a misleading "Unknown Guild"/"Unknown Channel" instead of the
@@ -466,17 +466,17 @@ main(void)
 {
     curl_global_init(CURL_GLOBAL_DEFAULT);
 
-    /* Every other verifier in this repo reads `FAUXCORD_BASE` (the full
+    /* Every other verifier in this repo reads `CORDSIM_BASE` (the full
      * `/api/v10`-suffixed base set by compose.yaml); this one needs
      * the bare origin too (for /_mock/health and /_test/setup, which are
      * NOT under /api/v10), so it derives it by stripping the suffix, same
      * as compat/rust-twilight/src/main.rs's origin_from() and
      * compat/python-interactions/verify.py's ORIGIN. */
-    const char *fauxcord_base = getenv("FAUXCORD_BASE");
-    if (!fauxcord_base || !*fauxcord_base) fauxcord_base = "http://fauxcord:3000/api/v10";
+    const char *cordsim_base = getenv("CORDSIM_BASE");
+    if (!cordsim_base || !*cordsim_base) cordsim_base = "http://cordsim:3000/api/v10";
 
     char origin_buf[300];
-    snprintf(origin_buf, sizeof origin_buf, "%s", fauxcord_base);
+    snprintf(origin_buf, sizeof origin_buf, "%s", cordsim_base);
     size_t len = strlen(origin_buf);
     while (len > 0 && origin_buf[len - 1] == '/') origin_buf[--len] = '\0';
     static const char SUFFIX[] = "/api/v10";
@@ -490,7 +490,7 @@ main(void)
     snprintf(base_url, sizeof base_url, "%s/api/v10", origin);
 
     if (wait_healthy(origin) != 0) {
-        fprintf(stderr, "fauxcord did not become healthy\n");
+        fprintf(stderr, "cordsim did not become healthy\n");
         return 1;
     }
     if (do_setup(origin) != 0) {
@@ -510,7 +510,7 @@ main(void)
     });
     if (!client) {
         fprintf(stderr, "discord_from_config() failed: could not boot client "
-                        "against fauxcord (GET /users/@me during init)\n");
+                        "against cordsim (GET /users/@me during init)\n");
         return 1;
     }
 
@@ -522,7 +522,7 @@ main(void)
     u64snowflake BULK1 = 400000000000000002ULL;
     u64snowflake BULK2 = 400000000000000003ULL;
     u64snowflake THREAD = CHANNEL_ID;
-    u64snowflake ROLE = GUILD_ID; /* @everyone role id == guild id in fauxcord */
+    u64snowflake ROLE = GUILD_ID; /* @everyone role id == guild id in cordsim */
     u64snowflake WEBHOOK_ID = 500000000000000001ULL;
     char WEBHOOK_TOKEN[128] = "compat-token-xyz";
     char INVITE_CODE[64] = "compat";
@@ -834,7 +834,7 @@ main(void)
     /* GET /gateway/bot — UNCERTAIN: this idiom (struct ccord_szbuf*, always
      * blocking, no discord_ret wrapper) is confirmed from the header
      * doc-comment and signature, but was not exercised against a live
-     * Fauxcord instance while drafting this file. */
+     * Cordsim instance while drafting this file. */
     {
         struct ccord_szbuf gw_ret = { 0 };
         record_call("GET /gateway/bot",
@@ -1013,7 +1013,7 @@ main(void)
      * Discord's real API; Concord's wrapper is called here with the bot's
      * own client (Bot-token auth), matching how the other verifiers
      * probe endpoints outside their "intended" auth flow to test wire
-     * compatibility rather than semantic correctness. Whether Fauxcord's
+     * compatibility rather than semantic correctness. Whether Cordsim's
      * mock accepts Bot auth on this route was not independently verified
      * here. */
     {
@@ -1119,7 +1119,7 @@ main(void)
                      "wrong reflection template (discord_emoji, 8 members) and "
                      "walks the params as an emoji, dereferencing the content "
                      "string bytes as a snowflake array (discord-data-wrap.c "
-                     "_jsonb_write_list_element). Concord bug, not Fauxcord: "
+                     "_jsonb_write_list_element). Concord bug, not Cordsim: "
                      "the crash is client-side, before any request is sent.");
     /* GET /webhooks/{webhook_id} */
     {

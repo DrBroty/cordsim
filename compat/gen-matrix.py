@@ -13,7 +13,7 @@ STATUS_CELL = {
     "pass": "✅",
     "n-a": "N/A",
     "blocked": "⛔blocked",
-    "fauxcord-fix": "❌→fix",
+    "cordsim-fix": "❌→fix",
     "lib-issue": "❌→lib",
 }
 
@@ -32,8 +32,8 @@ def main() -> None:
     lines.append(
         "Generated from `results/*.json` by `gen-matrix.py`. "
         "Cell vocabulary: ✅ pass / N/A no high-level API / "
-        "❌→fix Fauxcord bug fixed / ❌→lib library-side issue / "
-        "⛔blocked cannot target Fauxcord at all."
+        "❌→fix Cordsim bug fixed / ❌→lib library-side issue / "
+        "⛔blocked cannot target Cordsim at all."
     )
     lines.append("")
     header = "| Endpoint | " + " | ".join(name for name, _ in libs) + " |"
@@ -58,7 +58,7 @@ def main() -> None:
         notable = [
             (ep, r)
             for ep, r in rows.items()
-            if r["status"] in ("n-a", "blocked", "lib-issue", "fauxcord-fix")
+            if r["status"] in ("n-a", "blocked", "lib-issue", "cordsim-fix")
             and r.get("note")
         ]
         if not notable:

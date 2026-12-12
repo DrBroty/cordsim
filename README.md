@@ -1,7 +1,13 @@
-# Fauxcord - Discord Mock Server
+# Cordsim - Discord Simulator
 
-A mock server that replicates the behavior of the Discord REST API v10.  
+A simulator that replicates the behavior of the Discord REST API v10 and the Gateway.  
 Run integration tests for Discord bots and applications without connecting to the real service.
+
+Cordsim is an open-source community project: if you find something that behaves
+differently from real Discord, please open an issue or a pull request.
+
+> Cordsim is based on [fauxcord](https://github.com/tomacheese/fauxcord) (MIT).
+> It is not affiliated with, endorsed by, or sponsored by Discord Inc.
 
 ## Features
 
@@ -15,7 +21,7 @@ Run integration tests for Discord bots and applications without connecting to th
 
 ## Verified Library Compatibility
 
-Fauxcord is continuously verified against real Discord client libraries via a
+Cordsim is continuously verified against real Discord client libraries via a
 Docker-based harness (`compat/`) — 21 libraries across 8 languages (JS/TS, Python, Go, C#, JVM, Rust, C, C++), checked
 endpoint-by-endpoint against the mock.
 
@@ -39,8 +45,8 @@ per-endpoint pass/fail breakdown.
 
 ```bash
 # Clone the repository
-git clone https://github.com/tomacheese/fauxcord
-cd fauxcord
+git clone https://github.com/DrBroty/cordsim
+cd cordsim
 
 # Start
 docker compose up -d
@@ -336,4 +342,6 @@ See [Getting Started](./docs/getting-started.md) for details.
 
 ## License
 
-MIT
+MIT, see [LICENSE](./LICENSE). Cordsim is a fork of
+[fauxcord](https://github.com/tomacheese/fauxcord); its original copyright
+notice is kept in the LICENSE file.

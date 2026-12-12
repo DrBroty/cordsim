@@ -1,6 +1,6 @@
 # Library Compatibility Harness
 
-Drives every Fauxcord endpoint through the high-level API of each Discord library,
+Drives every Cordsim endpoint through the high-level API of each Discord library,
 inside per-language Docker containers. See "Implementation status" below for the
 task breakdown, and the sections that follow for the full methodology.
 
@@ -12,7 +12,7 @@ that runs are reproducible and portable across CI and developer machines.
 
 ## Layout
 
-- `compose.yaml` — starts the Fauxcord SUT (`fauxcord`) + one verifier per library.
+- `compose.yaml` — starts the Cordsim SUT (`cordsim`) + one verifier per library.
 - `common/setup.json` — fixed `/_test/setup` payload (bot/guild/channel snowflakes).
 - `common/endpoints.json` — canonical endpoint list = the matrix rows (generated from
   `spec/manifest.ts` plus OAuth2 token endpoints and `DELETE /guilds/{guild_id}`).
@@ -35,7 +35,7 @@ Each verifier writes `results/<lib>.json`:
 }
 ```
 
-`status` ∈ `pass` | `n-a` | `blocked` | `fauxcord-fix` | `lib-issue`.
+`status` ∈ `pass` | `n-a` | `blocked` | `cordsim-fix` | `lib-issue`.
 
 ## Gateway verification
 
@@ -56,7 +56,7 @@ Each verifier that wraps a library with real Gateway client capability adds a
 ```
 
 `gateway.status` / each step's `status` ∈ `pass` | `n-a` | `blocked` |
-`fauxcord-fix` | `lib-issue`.
+`cordsim-fix` | `lib-issue`.
 
 The common flow every Gateway verifier follows:
 
@@ -81,7 +81,7 @@ and are unaffected by this section.
 
 ```bash
 docker compose -f compat/compose.yaml up --build \
-  --abort-on-container-exit --exit-code-from verify-discordjs fauxcord verify-discordjs
+  --abort-on-container-exit --exit-code-from verify-discordjs cordsim verify-discordjs
 cat compat/results/discordjs.json
 ```
 
@@ -112,46 +112,46 @@ argument for avoiding `default` — but the host-isolation benefit below
 still holds independently of that history.)
 
 **What we use instead**: a separate, disposable builder named
-`fauxcord-compat`, using the `docker-container` driver (an isolated buildkit
+`cordsim-compat`, using the `docker-container` driver (an isolated buildkit
 instance running in its own container, unlike `default`'s driver which talks
 to the Docker daemon's built-in builder):
 
 ```bash
 # One-time setup (or after a crash — see "Recovering from a crash" below)
-docker buildx create --name fauxcord-compat --driver docker-container
+docker buildx create --name cordsim-compat --driver docker-container
 ```
 
 **How to select it**: set the `BUILDX_BUILDER` environment variable before
 any `docker compose build`/`docker buildx` invocation, rather than running
-`docker buildx use fauxcord-compat`. `docker buildx use` changes the
+`docker buildx use cordsim-compat`. `docker buildx use` changes the
 *global* current builder for the whole host (persisted in the buildx config,
 outside this repo), which would silently affect any other, unrelated Docker
 builds running on the same host. `BUILDX_BUILDER` only affects the
 invocations that actually set it:
 
 ```bash
-export BUILDX_BUILDER=fauxcord-compat
-docker compose -f compat/compose.yaml build fauxcord verify-discordjs
+export BUILDX_BUILDER=cordsim-compat
+docker compose -f compat/compose.yaml build cordsim verify-discordjs
 ```
 
 `compat/scripts/run-library-check.sh` and `compat/scripts/run-verify.sh` do
 not currently export `BUILDX_BUILDER` themselves — set it in the calling
 shell/session before invoking them.
 
-**Recovering from a crash**: if `fauxcord-compat` itself becomes unusable
+**Recovering from a crash**: if `cordsim-compat` itself becomes unusable
 (e.g. after a buildkit grpc crash), it — unlike `default` — is a disposable
 object and can simply be removed and recreated:
 
 ```bash
-docker buildx rm fauxcord-compat
-docker buildx create --name fauxcord-compat --driver docker-container
+docker buildx rm cordsim-compat
+docker buildx create --name cordsim-compat --driver docker-container
 ```
 
 **Verifying the builder is healthy**:
 
 ```bash
-docker buildx ls                      # confirm fauxcord-compat is listed and its node is "running"
-docker buildx inspect fauxcord-compat # detailed status (BuildKit version, platforms, etc.)
+docker buildx ls                      # confirm cordsim-compat is listed and its node is "running"
+docker buildx inspect cordsim-compat # detailed status (BuildKit version, platforms, etc.)
 ```
 
 ## Update the matrix
@@ -177,7 +177,7 @@ in "Known run limitations" below.
 Full evidence for every row lives in each library's own file (linked below);
 this section only summarizes *why*.
 
-#### Blocked — no runnable path against Fauxcord (`⛔blocked` for every endpoint)
+#### Blocked — no runnable path against Cordsim (`⛔blocked` for every endpoint)
 
 | Library | Reason | Evidence |
 |---|---|---|
@@ -188,7 +188,7 @@ this section only summarizes *why*.
 | `jvm-javacord` | Hardcoded HTTPS domain, no runtime override — this alone is sufficient to block it regardless of Gateway support | `jvm-javacord/README.md` |
 | `cpp-sleepy` | Base URL is a hardcoded string literal, no override | `cpp-sleepy/README.md` |
 
-`jvm-jda` was re-evaluated under Issue #106 once Fauxcord's Gateway
+`jvm-jda` was re-evaluated under Issue #106 once Cordsim's Gateway
 (Issue #102) landed — its base URL was always overridable, and the Gateway
 WebSocket requirement was the only remaining blocker, so it is now
 `✅ verified` (see `jvm-jda/README.md`). `jvm-javacord` and
@@ -199,9 +199,9 @@ that the Gateway implementation does not affect.
 `js-eris` is the one exception among the remaining blockers with a real,
 runnable verifier (`js-eris/verify.mjs`, `verify-eris` compose service,
 `results/eris.json`) — it actually starts and empirically confirms
-`baseUrlOverridable: false` against Fauxcord rather than being blocked on
+`baseUrlOverridable: false` against Cordsim rather than being blocked on
 inspection alone. The other rows have no Dockerfile/verifier/compose
-service at all — there is no runnable code path against Fauxcord using
+service at all — there is no runnable code path against Cordsim using
 their public API to even attempt.
 
 #### Verified, with caveats

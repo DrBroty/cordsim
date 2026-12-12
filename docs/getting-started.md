@@ -1,6 +1,6 @@
 # Getting Started
 
-## What is Fauxcord?
+## What is Cordsim?
 
 A mock server for Discord REST API v10.  
 It lets you automate testing of bots and apps without connecting to the real Discord.
@@ -27,28 +27,28 @@ It lets you automate testing of bots and apps without connecting to the real Dis
 ### Docker (recommended)
 
 ```bash
-docker run -p 3000:3000 ghcr.io/tomacheese/fauxcord:latest
+docker run -p 3000:3000 ghcr.io/drbroty/cordsim:latest
 ```
 
 To persist data:
 
 ```bash
-docker run -p 3000:3000 -v fauxcord-data:/data ghcr.io/tomacheese/fauxcord:latest
+docker run -p 3000:3000 -v cordsim-data:/data ghcr.io/drbroty/cordsim:latest
 ```
 
 ### Docker Compose
 
 ```bash
 # Download compose.yaml and start
-curl -O https://raw.githubusercontent.com/tomacheese/fauxcord/master/compose.yaml
+curl -O https://raw.githubusercontent.com/DrBroty/cordsim/master/compose.yaml
 docker compose up -d
 ```
 
 ### Local (Node.js + pnpm; see `.node-version` for the exact version)
 
 ```bash
-git clone https://github.com/tomacheese/fauxcord
-cd fauxcord
+git clone https://github.com/DrBroty/cordsim
+cd cordsim
 pnpm install
 pnpm dev     # Dev mode (auto-restarts on file changes)
 ```
@@ -64,7 +64,7 @@ curl http://localhost:3000/_mock/health
 
 ## 2. Set up a Bot
 
-Fauxcord keeps track of which Bot tokens are valid.  
+Cordsim keeps track of which Bot tokens are valid.  
 Before running your tests, register a token and Guild via `/_test/setup`.
 
 ```bash
@@ -103,13 +103,13 @@ Once set up, you can make requests using the same URL format as the real Discord
 curl -X POST http://localhost:3000/api/v10/channels/333333333333333333/messages \
   -H "Authorization: Bot mytoken" \
   -H "Content-Type: application/json" \
-  -d '{"content": "Hello, Fauxcord!"}'
+  -d '{"content": "Hello, Cordsim!"}'
 ```
 
 ```json
 {
   "id": "1513052391153471489",
-  "content": "Hello, Fauxcord!",
+  "content": "Hello, Cordsim!",
   "author": { "id": "111111111111111111", "username": "MyTestBot", "bot": true },
   "timestamp": "2026-06-07T10:00:00.000Z",
   ...

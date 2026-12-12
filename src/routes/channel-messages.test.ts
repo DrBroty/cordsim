@@ -56,7 +56,7 @@ describe('Channel Messages API', () => {
 
     it('returns and dispatches the persisted multipart attachments', async () => {
       const uploadPath = await mkdtemp(
-        path.join(os.tmpdir(), 'fauxcord-upload-')
+        path.join(os.tmpdir(), 'cordsim-upload-')
       )
       const events: Record<string, unknown>[] = []
       const onCreate = (event: { message: Record<string, unknown> }) => {
@@ -115,7 +115,7 @@ describe('Channel Messages API', () => {
     })
 
     it('fails without creating or dispatching a message when upload storage is missing', async () => {
-      const root = await mkdtemp(path.join(os.tmpdir(), 'fauxcord-upload-'))
+      const root = await mkdtemp(path.join(os.tmpdir(), 'cordsim-upload-'))
       const events: unknown[] = []
       const onCreate = (event: unknown) => {
         events.push(event)
@@ -152,7 +152,7 @@ describe('Channel Messages API', () => {
 
     it('rolls back the message and removes files when attachment persistence fails', async () => {
       const uploadPath = await mkdtemp(
-        path.join(os.tmpdir(), 'fauxcord-upload-')
+        path.join(os.tmpdir(), 'cordsim-upload-')
       )
       const events: unknown[] = []
       const onCreate = (event: unknown) => {

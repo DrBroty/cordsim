@@ -75,4 +75,4 @@ ps aux | grep -E "buildx|docker compose|docker-compose" | grep -v grep || echo "
 
 echo
 echo "=== docker containers (compat-related) ==="
-docker ps -a --format "{{.Names}}\t{{.Status}}" | grep -iE "verify|fauxcord-compat" || echo "(none)"
+docker ps -a --format "{{.Names}}\t{{.Status}}" | grep -iE "verify|cordsim-compat" || echo "(none)"

@@ -1,6 +1,6 @@
-# Fauxcord
+# Cordsim
 
-A mock server that replicates the Discord REST API v10 **and** the Discord
+A Discord simulator (based on fauxcord) that replicates the Discord REST API v10 **and** the Discord
 Gateway (WebSocket). Point real Discord libraries at it to run integration
 tests without connecting to the live service.
 
@@ -178,7 +178,7 @@ Notes:
 
 ## Spec Drift Tracking
 
-Fauxcord tracks the official
+Cordsim tracks the official
 [Discord OpenAPI spec](https://github.com/discord/discord-api-spec) to detect
 when the real API diverges from the mock.
 
@@ -205,7 +205,7 @@ types in an incompatible way.
 
 ## Library Compatibility (`compat/`)
 
-Docker-based harness that drives every Fauxcord endpoint through the high-level
+Docker-based harness that drives every Cordsim endpoint through the high-level
 API of each Discord library, one container per library (JS, Python, Go, JVM,
 Rust, C#, C/C++). Entry points: `compat/compose.yaml`, `compat/scripts/`,
 `compat/coverage-matrix.md`, and `.github/workflows/library-compat.yml`. See

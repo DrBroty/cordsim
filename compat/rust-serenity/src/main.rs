@@ -4,7 +4,7 @@
 // traffic to a given origin. Unlike Discord.Net/discordgo (which want the
 // *full* base including `/api/v10/`), serenity's proxy replaces only the
 // scheme+host+port — serenity appends `/api/vN/...` itself. So the value
-// passed to `.proxy()` here is the bare origin, not `FAUXCORD_BASE` as-is;
+// passed to `.proxy()` here is the bare origin, not `CORDSIM_BASE` as-is;
 // see `proxy_origin_from` below.
 //
 // CONFIDENCE CAVEAT: written from training-data knowledge of serenity's
@@ -108,7 +108,7 @@ fn jmap(v: Value) -> JsonMap {
 }
 
 /// Derives the bare origin (scheme+host+port, no path) that serenity's
-/// `.proxy()` expects, from the `/api/v10`-suffixed `FAUXCORD_BASE` used by
+/// `.proxy()` expects, from the `/api/v10`-suffixed `CORDSIM_BASE` used by
 /// every other verifier in this repo.
 fn proxy_origin_from(base: &str) -> String {
     let trimmed = base.trim_end_matches('/');
@@ -127,11 +127,11 @@ async fn wait_healthy(client: &reqwest::Client, origin: &str) {
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    eprintln!("fauxcord did not become healthy in time; continuing anyway");
+    eprintln!("cordsim did not become healthy in time; continuing anyway");
 }
 
 /// POSTs the shared setup payload. 200/201 and 409 (already set up by a
-/// prior run against a reused Fauxcord container) both count as success.
+/// prior run against a reused Cordsim container) both count as success.
 /// Retries with backoff on network errors or unexpected statuses, since a
 /// transient hiccup here previously caused setup to fail silently and
 /// produced a wave of bogus "Unknown Guild/Channel" results (see
@@ -310,7 +310,7 @@ async fn verify_gateway(base_url: &str, token: &str, channel_id: u64) -> Gateway
 #[tokio::main]
 async fn main() {
     let base =
-        std::env::var("FAUXCORD_BASE").unwrap_or_else(|_| "http://fauxcord:3000/api/v10".into());
+        std::env::var("CORDSIM_BASE").unwrap_or_else(|_| "http://cordsim:3000/api/v10".into());
     let origin = proxy_origin_from(&base);
 
     // Neither reqwest::Client::new() nor serenity's default HttpBuilder set a
@@ -357,7 +357,7 @@ async fn main() {
 
     // See the module-level comment: proxy() takes the bare origin, and
     // serenity's own request-building code appends /api/vN/... itself.
-    let proxy_url: reqwest::Url = origin.parse().expect("FAUXCORD_BASE is a valid URL");
+    let proxy_url: reqwest::Url = origin.parse().expect("CORDSIM_BASE is a valid URL");
     let http_client = reqwest::Client::builder()
         .timeout(request_timeout)
         .build()
@@ -365,7 +365,7 @@ async fn main() {
     // `ratelimiter_disabled(true)` is REQUIRED alongside `.proxy()`: serenity
     // only honors the proxy on its non-ratelimited request path — the default
     // ratelimiter rebuilds requests with `proxy = None`, sending them to real
-    // Discord instead of Fauxcord. serenity's own docs pair these settings.
+    // Discord instead of Cordsim. serenity's own docs pair these settings.
     let http: Http = HttpBuilder::new(&token)
         .client(http_client)
         .proxy(proxy_url)
@@ -390,7 +390,7 @@ async fn main() {
     }
 
     // Dedicated message for the in-loop POST .../threads probe. The bootstrap
-    // below starts a thread from `message`, and both Discord and Fauxcord
+    // below starts a thread from `message`, and both Discord and Cordsim
     // allow only one thread per message (error 160004), so reusing `message`
     // would make that probe fail with "a thread has already been created".
     let mut thread_msg = MessageId::new(400_000_000_000_000_004);
@@ -443,7 +443,7 @@ async fn main() {
         thread = ch.id;
     }
 
-    // Role bootstrap: fall back to the guild id, since Fauxcord's
+    // Role bootstrap: fall back to the guild id, since Cordsim's
     // auto-generated @everyone role id == the guild id.
     let mut role = RoleId::new(guild_id);
     if let Ok(r) = http
@@ -489,7 +489,7 @@ async fn main() {
     }
 
     // A throwaway ban target distinct from the bot. Banning a user removes
-    // their guild membership (Discord — and Fauxcord — kick on ban), so
+    // their guild membership (Discord — and Cordsim — kick on ban), so
     // banning the bot itself would make every later /guilds/{id}/members/
     // {bot_id} probe 404. Banning a separate synthetic user keeps the bot's
     // own membership intact (mirrors go-discordgo's BAN_TARGET).
@@ -542,7 +542,7 @@ async fn main() {
     // PUT/POST that creates the resource they act on (e.g. ban DELETE/GET
     // before the PUT that creates the ban). Running all non-DELETEs first,
     // then DELETEs last, avoids false "Unknown X" errors from resource-
-    // lifecycle ordering rather than real Fauxcord/library bugs (same fix
+    // lifecycle ordering rather than real Cordsim/library bugs (same fix
     // as every other verifier in this repo).
     let mut ordered = endpoints.clone();
     ordered.sort_by_key(|e| e.method == "DELETE");
