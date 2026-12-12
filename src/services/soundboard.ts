@@ -1,7 +1,7 @@
 /**
  * Soundboard operations service
  *
- * Fauxcord does not model any soundboard sound data (no upload/storage
+ * Cordsim does not model any soundboard sound data (no upload/storage
  * pipeline for the underlying audio), so this always returns an empty
  * result. This still satisfies the spec's response shape and unblocks
  * clients that call the endpoint unconditionally as part of their startup
@@ -16,7 +16,7 @@ import { generateSnowflake } from '../snowflake'
 
 /**
  * Returns the list of default soundboard sounds for GET /soundboard-default-sounds.
- * @returns An empty array (Fauxcord has no default soundboard sound data)
+ * @returns An empty array (Cordsim has no default soundboard sound data)
  */
 export function getDefaultSoundboardSounds(): RESTGetAPISoundboardDefaultSoundsResult {
   return []

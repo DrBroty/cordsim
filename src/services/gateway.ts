@@ -1,7 +1,7 @@
 /**
  * Gateway operations service
  *
- * Provides dummy Gateway connection information. Fauxcord does not implement
+ * Provides dummy Gateway connection information. Cordsim does not implement
  * the WebSocket Gateway itself, but many Discord libraries call these REST
  * endpoints during login, so fixed dummy values are returned.
  */

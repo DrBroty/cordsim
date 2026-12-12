@@ -20,7 +20,7 @@ describe('attachments service', () => {
 
   beforeEach(async () => {
     db = initializeDatabase(':memory:')
-    uploadPath = await mkdtemp(path.join(tmpdir(), 'fauxcord-att-'))
+    uploadPath = await mkdtemp(path.join(tmpdir(), 'cordsim-att-'))
     // saveAttachment inserts into attachments(message_id); satisfy the schema
     // by inserting a channel + message row first.
     db.prepare(

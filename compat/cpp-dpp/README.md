@@ -1,13 +1,13 @@
 # D++ / DPP (github.com/brainboxdotcc/DPP) — `⛔blocked`
 
 No verifier is scaffolded here. This file records the research and evidence
-for why DPP cannot be pointed at Fauxcord, mirroring the rigor of the
+for why DPP cannot be pointed at Cordsim, mirroring the rigor of the
 `js-eris/verify.mjs` header comment and `jvm-jda/README.md` for their
 `⛔blocked` verdicts.
 
 ## Summary
 
-DPP is blocked from targeting Fauxcord because its REST transport has no
+DPP is blocked from targeting Cordsim because its REST transport has no
 public, documented, runtime way to redirect requests to a different host,
 scheme, or port. Every `dpp::cluster` REST call (`message_create`,
 `channel_get`, `guild_get`, etc.) is dispatched through DPP's internal
@@ -43,7 +43,7 @@ Gateway-dependency blocker like JDA.
 3. **TLS is not optional for the REST path.** DPP's `https_client` is built
    on top of its own TLS-capable socket client (the same family used for the
    Gateway's `wss://` connection), and REST requests are issued as HTTPS,
-   not plain HTTP. Fauxcord serves plain HTTP only (see
+   not plain HTTP. Cordsim serves plain HTTP only (see
    `docs/getting-started.md`), so even if a host override existed, DPP would
    still need to be convinced to speak cleartext HTTP to that host — a
    second, independent obstacle on top of the missing host override, in the
@@ -68,7 +68,7 @@ callbacks) and are, in principle, usable without calling `cluster.start()`
 threads are independent of the Gateway shard threads `start()` spins up. This
 detail does **not** change the verdict: the missing host/scheme override
 (items 1–4 above) is a hard blocker on its own, so whether or not
-`cluster.start()` is required is moot for reaching Fauxcord in the first
+`cluster.start()` is required is moot for reaching Cordsim in the first
 place. It's recorded here only to make clear that, unlike JDA, DPP's block
 is a REST-transport limitation, not a Gateway-handshake dependency.
 
@@ -80,7 +80,7 @@ and hardcoded HTTPS transport, with no public runtime override). No
 `Dockerfile`, build config, or verifier script is provided, and no
 `verify-dpp` service is registered in `compat/compose.yaml`, since
 there is no code path (using DPP's public, documented API) that reaches a
-runnable state against Fauxcord to justify a build step. Recompiling DPP
+runnable state against Cordsim to justify a build step. Recompiling DPP
 from a patched fork for every verification run is excluded per the task's
 fast-iteration constraint, and would not reflect how any real consumer of
 DPP integrates with a REST target.

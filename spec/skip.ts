@@ -2,7 +2,7 @@
  * @file skip.ts
  * @description Contract-test skip list for endpoints or schema validations
  * that cannot pass due to confirmed bugs or deliberate limitations in the
- * Discord OpenAPI spec (`discord/discord-api-spec`), not in the Fauxcord mock.
+ * Discord OpenAPI spec (`discord/discord-api-spec`), not in the Cordsim mock.
  *
  * ## Format
  *
@@ -15,7 +15,7 @@
  *
  * ## When to add an entry here vs. fixing the mock
  *
- * - Fix the mock when: the spec is correct and Fauxcord is missing or mistyping a field.
+ * - Fix the mock when: the spec is correct and Cordsim is missing or mistyping a field.
  * - Add a skip here when: the spec itself contains an error (e.g. a field is declared
  *   `required` in the spec but the real Discord API never returns it, or the spec type
  *   is provably wrong against actual Discord behavior).

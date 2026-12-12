@@ -2726,7 +2726,7 @@ async function runCli(arguments_: string[]): Promise<number> {
     const outputPath = path.resolve(
       options.get('--out') ??
         path.join(
-          '.fauxcord-exploration',
+          '.cordsim-exploration',
           `seed-${seed}-${Date.now()}-${randomUUID().slice(0, 8)}.json`
         )
     )

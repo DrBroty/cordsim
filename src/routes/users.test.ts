@@ -165,7 +165,7 @@ describe('Task 5 current-user OAuth2 resources', () => {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          platform_name: 'Fauxcord',
+          platform_name: 'Cordsim',
           metadata: { level: '1' },
         }),
       }

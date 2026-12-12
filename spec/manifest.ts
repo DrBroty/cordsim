@@ -1,6 +1,6 @@
 /**
  * @file manifest.ts
- * @description Single source of truth that maps every implemented Fauxcord endpoint
+ * @description Single source of truth that maps every implemented Cordsim endpoint
  * to its corresponding Discord OpenAPI spec path and method.
  *
  * This file is used by two tools simultaneously:
@@ -18,7 +18,7 @@
  * - `DELETE /guilds/{guild_id}` — Discord does not expose guild deletion through its
  *   REST API. The mock implements it as a convenience but there is no spec path to map to.
  *
- * - `/_test/*` and `/_mock/*` — These are Fauxcord-specific test-control and health-check
+ * - `/_test/*` and `/_mock/*` — These are Cordsim-specific test-control and health-check
  *   routes that do not exist in the Discord spec.
  *
  * - `GET /channels/{channel_id}/pins` (legacy) and
@@ -59,7 +59,7 @@ export interface ContractFixture {
   userId: string
   /** Local OAuth2 Bearer token without the scheme prefix. */
   bearerToken: string
-  /** Seeded application ID (equal to the bot user ID in Fauxcord). */
+  /** Seeded application ID (equal to the bot user ID in Cordsim). */
   applicationId: string
   /** Seeded application activity instance ID. */
   activityInstanceId: string
@@ -245,7 +245,7 @@ interface LegacySpecEndpoint {
   request: (fixture: ContractFixture) => ContractRequest
 }
 
-/** All implemented Fauxcord endpoints mapped to their spec paths. */
+/** All implemented Cordsim endpoints mapped to their spec paths. */
 const LEGACY_MANIFEST: LegacySpecEndpoint[] = [
   // ─── Channels ───────────────────────────────────────────────────────────────
 
@@ -2101,7 +2101,7 @@ const LEGACY_MANIFEST: LegacySpecEndpoint[] = [
           entity_type: 3,
           scheduled_start_time: '2030-02-01T00:00:00.000Z',
           scheduled_end_time: '2030-02-01T01:00:00.000Z',
-          entity_metadata: { location: 'Fauxcord' },
+          entity_metadata: { location: 'Cordsim' },
         }),
       },
     }),
@@ -4105,7 +4105,7 @@ for (const entry of LEGACY_MANIFEST) {
   if (!uniqueLegacyEntries.has(key)) uniqueLegacyEntries.set(key, entry)
 }
 
-/** All currently implemented Fauxcord operations in unique OpenAPI-key form. */
+/** All currently implemented Cordsim operations in unique OpenAPI-key form. */
 const BASE_MANIFEST: SpecEndpoint[] = uniqueLegacyEntries
   .values()
   .map((entry: LegacySpecEndpoint) => {
@@ -4401,7 +4401,7 @@ async function task5Assertion(
     }
     case 'patch /stage-instances/{channel_id} 200': { one('SELECT topic FROM stage_instances WHERE channel_id = ?', [f.stageChannelId], { topic: 'updated stage' }); break
     }
-    case 'put /users/@me/applications/{application_id}/role-connection 200': { one('SELECT platform_name FROM user_application_role_connections WHERE application_id = ? AND user_id = ?', [f.applicationId, f.userId], { platform_name: 'Fauxcord' }); break
+    case 'put /users/@me/applications/{application_id}/role-connection 200': { one('SELECT platform_name FROM user_application_role_connections WHERE application_id = ? AND user_id = ?', [f.applicationId, f.userId], { platform_name: 'Cordsim' }); break
     }
     case 'delete /users/@me/applications/{application_id}/role-connection 204': { one('SELECT user_id FROM user_application_role_connections WHERE application_id = ? AND user_id = ?', [f.applicationId, f.userId], undefined); break
     }
@@ -4597,7 +4597,7 @@ const TASK5_MANIFEST: SpecEndpoint[] = [
   task5Entry('/stickers/{sticker_id}', 'get', 'bot', 200, 'json', (f) => ({ path: `/api/v10/stickers/${f.catalogStickerId}` })),
   task5Entry('/users/@me/applications/{application_id}/entitlements', 'get', 'bearer', 200, 'json', (f) => ({ path: `/api/v10/users/@me/applications/${f.applicationId}/entitlements` })),
   task5Entry('/users/@me/applications/{application_id}/role-connection', 'get', 'bearer', 200, 'json', (f) => ({ path: `/api/v10/users/@me/applications/${f.applicationId}/role-connection` })),
-  task5Entry('/users/@me/applications/{application_id}/role-connection', 'put', 'bearer', 200, 'json', (f) => ({ path: `/api/v10/users/@me/applications/${f.applicationId}/role-connection`, init: { method: 'PUT', ...task5Json, body: JSON.stringify({ platform_name: 'Fauxcord', metadata: {} }) } })),
+  task5Entry('/users/@me/applications/{application_id}/role-connection', 'put', 'bearer', 200, 'json', (f) => ({ path: `/api/v10/users/@me/applications/${f.applicationId}/role-connection`, init: { method: 'PUT', ...task5Json, body: JSON.stringify({ platform_name: 'Cordsim', metadata: {} }) } })),
   task5Entry('/users/@me/applications/{application_id}/role-connection', 'delete', 'bearer', 204, 'empty', (f) => ({ path: `/api/v10/users/@me/applications/${f.applicationId}/role-connection`, init: { method: 'DELETE' } })),
   task5Entry('/users/@me/connections', 'get', 'bot', 200, 'json', () => ({ path: '/api/v10/users/@me/connections' })),
   task5Entry('/users/@me/guilds/{guild_id}', 'delete', 'bot', 204, 'empty', (f) => ({ path: `/api/v10/users/@me/guilds/${f.guildId}`, init: { method: 'DELETE' } })),
@@ -4607,5 +4607,5 @@ const TASK5_MANIFEST: SpecEndpoint[] = [
   task5Entry('/webhooks/{webhook_id}/{webhook_token}/messages/@original', 'patch', 'webhook', 200, 'json', (f) => ({ path: `/api/v10/webhooks/${f.userId}/${f.originalInteractionToken}/messages/@original`, init: { method: 'PATCH', ...task5Json, body: JSON.stringify({ content: 'updated original' }) } })),
 ]
 
-/** All OpenAPI operations implemented by Fauxcord. */
+/** All OpenAPI operations implemented by Cordsim. */
 export const MANIFEST: SpecEndpoint[] = [...BASE_MANIFEST, ...TASK5_MANIFEST]

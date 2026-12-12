@@ -1,7 +1,7 @@
 /**
  * Gateway API routing
  *
- * Implements GET /gateway and GET /gateway/bot. Fauxcord has no real Gateway,
+ * Implements GET /gateway and GET /gateway/bot. Cordsim has no real Gateway,
  * but many libraries call these during login, so dummy values are returned.
  */
 

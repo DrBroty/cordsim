@@ -72,7 +72,7 @@ export function getPublicKeys(): OAuth2KeysResponse {
       {
         kty: 'RSA',
         use: 'sig',
-        kid: 'fauxcord-local-key',
+        kid: 'cordsim-local-key',
         n: 'ZmF1eGNvcmQtbG9jYWwtbW9kdWx1cw',
         e: 'AQAB',
         alg: 'RS256',
@@ -301,7 +301,7 @@ export function getOAuth2Me(
           icon: null,
           description: '',
           type: null,
-          verify_key: 'fauxcord-contract-verify-key',
+          verify_key: 'cordsim-contract-verify-key',
           flags: 0,
           flags_new: '0',
           bot_public: true,

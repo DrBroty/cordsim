@@ -1,10 +1,10 @@
 # Discord library compatibility check.
 #
 # Drives every scaffolded compat/<lang>-<lib> verifier against a fresh
-# Fauxcord container and uploads each library's results/<lib>.json as a
+# Cordsim container and uploads each library's results/<lib>.json as a
 # workflow artifact. This is intentionally decoupled from the main test
 # suite (pnpm test): these are slow, network/Docker-heavy checks that
-# exercise real third-party libraries' high-level APIs, not Fauxcord's own
+# exercise real third-party libraries' high-level APIs, not Cordsim's own
 # unit/contract tests.
 #
 # Runs are informational (a single library's build/runtime failure does not

@@ -19,7 +19,7 @@ Key decisions worth documenting explicitly:
   default `f"https://discord.com/api/v{__api_version__}"`. There is no
   per-instance override -- every `HTTPClient`/`Route` in the process shares
   this class attribute -- so it must be reassigned at module scope *before*
-  any request is made: `Route.BASE = FAUXCORD_BASE`. This exactly matches
+  any request is made: `Route.BASE = CORDSIM_BASE`. This exactly matches
   the mechanism described for this verifier's task brief and is asserted
   with high confidence (direct source read, both on `master` and on the
   `5.16.0` tag).
@@ -35,7 +35,7 @@ Key decisions worth documenting explicitly:
   that would require calling `Client.astart()`/`Client.login()`, which (per
   `client.py:955`, `await self.http.login(self.token)`, immediately followed
   by gateway-connection code) is entangled with opening a real Gateway
-  WebSocket -- something Fauxcord cannot serve (see
+  WebSocket -- something Cordsim cannot serve (see
   docs/getting-started.md: "What it cannot do: WebSocket"). Constructing a
   bare `HTTPClient()` directly sidesteps this entirely.
 * Login/session init: confirmed necessary and sufficient. `HTTPClient.
@@ -54,7 +54,7 @@ Key decisions worth documenting explicitly:
   `kwargs["headers"]["Authorization"] = f"Bot {self.token}"` (source-
   verified, `http_client.py`) -- i.e. `self.token` must NOT already include
   the `"Bot "` prefix. `setup.json`'s token does include the prefix (as
-  Fauxcord's `/_test/setup` expects), so it is stripped before being passed
+  Cordsim's `/_test/setup` expects), so it is stripped before being passed
   to `login()`, the same convention as hikari/discord.py's login calls.
 * Pins -- new vs. legacy API shape: source-verified across every file in
   `interactions/api/http/http_requests/` (`messages.py`, `channels.py`) --
@@ -83,7 +83,7 @@ Key decisions worth documenting explicitly:
     with the bot's own `Bot`-prefixed Authorization header rather than a
     genuine OAuth2 bearer/user access token -- this is a real library
     limitation (not a verifier shortcut): interactions.py has no way to
-    drive a true `/oauth2/@me` bearer-token call. Whatever Fauxcord returns
+    drive a true `/oauth2/@me` bearer-token call. Whatever Cordsim returns
     for that mismatched auth scheme is recorded honestly as `pass` or
     `lib-issue`, not faked.
 * Return values are plain dicts, not model objects: unlike hikari (whose
@@ -135,7 +135,7 @@ Key decisions worth documenting explicitly:
   before the PUT/POST that creates the resource it acts on. Running every
   non-DELETE call first, then all DELETEs last, avoids false "Unknown X"
   errors caused by resource-lifecycle ordering rather than real
-  library/Fauxcord bugs.
+  library/Cordsim bugs.
 * Shared-resource DELETEs (`DELETE /channels/{channel_id}`,
   `DELETE /guilds/{guild_id}`, `DELETE /guilds/{guild_id}/members/{user_id}`,
   `DELETE /guilds/{guild_id}/roles/{role_id}`,
@@ -187,12 +187,12 @@ from interactions.api.http.route import Route
 
 # --- configuration -----------------------------------------------------
 
-FAUXCORD_BASE = os.environ.get("FAUXCORD_BASE", "http://fauxcord:3000/api/v10")
-ORIGIN = re.sub(r"/api/v10$", "", FAUXCORD_BASE)
+CORDSIM_BASE = os.environ.get("CORDSIM_BASE", "http://cordsim:3000/api/v10")
+ORIGIN = re.sub(r"/api/v10$", "", CORDSIM_BASE)
 
 # Route.BASE is a ClassVar shared by every Route/HTTPClient in the process,
 # so it must be reassigned before any request is made (see module docstring).
-Route.BASE = FAUXCORD_BASE
+Route.BASE = CORDSIM_BASE
 
 COMMON_DIR = Path(__file__).resolve().parent / "common"
 SETUP = json.loads((COMMON_DIR / "setup.json").read_text(encoding="utf-8"))
@@ -216,7 +216,7 @@ PNG_DATA_URI = "data:image/png;base64," + base64.b64encode(PNG_BYTES).decode("as
 
 
 async def wait_healthy() -> None:
-    """Poll Fauxcord's `/_mock/health` endpoint until it responds ok.
+    """Poll Cordsim's `/_mock/health` endpoint until it responds ok.
 
     Retries up to 60 times, 1 second apart, matching the other verifiers'
     startup wait loop.
@@ -230,14 +230,14 @@ async def wait_healthy() -> None:
             except aiohttp.ClientError:
                 pass  # not up yet
             await asyncio.sleep(1)
-    raise RuntimeError("fauxcord did not become healthy")
+    raise RuntimeError("cordsim did not become healthy")
 
 
 async def do_setup() -> None:
     """POST the shared setup payload.
 
     200/201 (created) and 409 (already set up by a prior run against a
-    reused Fauxcord container) both count as success. Retries with backoff
+    reused Cordsim container) both count as success. Retries with backoff
     on network errors or unexpected statuses (see js-oceanic/verify.mjs's
     doSetup docstring for the incident this guards against). Raises if
     setup never succeeds so a genuine failure is loud instead of
@@ -270,7 +270,7 @@ CallEntry = tuple[Optional[Callable[[], Awaitable[Any]]], Note]
 
 
 def _classify_gateway_error(err: BaseException | None) -> tuple[str, str]:
-    """Classify a Gateway connect failure as a Fauxcord bug or a lib issue.
+    """Classify a Gateway connect failure as a Cordsim bug or a lib issue.
 
     `interactions.Client.astart()` calls `login()` before it ever opens the
     Gateway socket (source-verified, `interactions/client/client.py`, tag
@@ -286,11 +286,11 @@ def _classify_gateway_error(err: BaseException | None) -> tuple[str, str]:
     respectively -- so a `TypeError` from either one surfaces as a
     `start_task` exception before READY is ever received, even though it
     has nothing to do with the Gateway handshake itself. Two genuine
-    Fauxcord REST gaps were found this way (via this verifier): `getBotUser()`
+    Cordsim REST gaps were found this way (via this verifier): `getBotUser()`
     (`GET /users/@me`, `src/services/users.ts`) was missing `verified`
     (fixed), and `getApplication()` (`GET /applications/@me`, same file) was
     missing the deprecated-but-required `summary` field (fixed). Both are
-    genuine Fauxcord gaps, not interactions.py issues -- real Discord always
+    genuine Cordsim gaps, not interactions.py issues -- real Discord always
     returns both fields on these endpoints. This function is kept as a
     regression guard in case either field's mock response ever drops the
     field again; a clean run is expected to never hit either branch.
@@ -300,16 +300,16 @@ def _classify_gateway_error(err: BaseException | None) -> tuple[str, str]:
     message = str(err) if err is not None else ""
     if isinstance(err, TypeError) and "verified" in message:
         return (
-            "fauxcord-fix",
-            "Fauxcord's GET /users/@me response omits `verified`, which "
+            "cordsim-fix",
+            "Cordsim's GET /users/@me response omits `verified`, which "
             "interactions.py's ClientUser requires with no default "
             "(src/services/users.ts's getBotUser()); real Discord always "
             "includes it for the bot's own user",
         )
     if isinstance(err, TypeError) and "summary" in message:
         return (
-            "fauxcord-fix",
-            "Fauxcord's GET /applications/@me response omits `summary`, "
+            "cordsim-fix",
+            "Cordsim's GET /applications/@me response omits `summary`, "
             "which interactions.py's Application requires with no default "
             "(src/services/users.ts's getApplication()); real Discord "
             "always includes this deprecated-but-required field",
@@ -906,8 +906,8 @@ async def main() -> None:
                 # reconnect loop that never yields cleanly if the underlying
                 # transport was reset mid-session -- a bare aiohttp client
                 # doing the same REST-during-open-Gateway pattern against
-                # Fauxcord does *not* reproduce this, so it looks like
-                # interactions.py-internal behavior rather than a Fauxcord
+                # Cordsim does *not* reproduce this, so it looks like
+                # interactions.py-internal behavior rather than a Cordsim
                 # protocol violation. Either way, a graceful `bot.stop()`
                 # must never be allowed to hang the whole verifier: bound it
                 # and fall back to cancelling the task tree directly.

@@ -12,8 +12,8 @@ used in compat/js-oceanic/verify.mjs for the same class of decisions):
 
 * Base URL override: discord.py's `Route` class has a `BASE` class
   attribute (default `https://discord.com/api/v10`). We point it at
-  Fauxcord before constructing the client:
-  `discord.http.Route.BASE = FAUXCORD_BASE`.
+  Cordsim before constructing the client:
+  `discord.http.Route.BASE = CORDSIM_BASE`.
 * Gateway URL override: `Route.BASE` only redirects REST calls.
   `Client.connect()` opens its websocket via
   `DiscordWebSocket.DEFAULT_GATEWAY`, a separate hardcoded
@@ -32,7 +32,7 @@ used in compat/js-oceanic/verify.mjs for the same class of decisions):
   `/channels/{id}/pins*` endpoints are recorded `n-a`.
 * Reaction removal for an explicit (non-self) `{user_id}`: discord.py's
   `Message.remove_reaction(emoji, member)` always routes to the `/@me`
-  variant when `member.id` matches the bot's own id, and Fauxcord's setup
+  variant when `member.id` matches the bot's own id, and Cordsim's setup
   only registers one user -- there is no way to drive the explicit
   `{user_id}` branch without a fabricated id, so it's recorded `n-a`.
 * OAuth2: discord.py's bot `Client` does not implement the OAuth2
@@ -84,8 +84,8 @@ from discord.http import Route
 
 # --- configuration -----------------------------------------------------
 
-FAUXCORD_BASE = os.environ.get("FAUXCORD_BASE", "http://fauxcord:3000/api/v10")
-ORIGIN = re.sub(r"/api/v10$", "", FAUXCORD_BASE)
+CORDSIM_BASE = os.environ.get("CORDSIM_BASE", "http://cordsim:3000/api/v10")
+ORIGIN = re.sub(r"/api/v10$", "", CORDSIM_BASE)
 
 COMMON_DIR = Path(__file__).resolve().parent / "common"
 SETUP = json.loads((COMMON_DIR / "setup.json").read_text(encoding="utf-8"))
@@ -94,7 +94,7 @@ ENDPOINTS = json.loads((COMMON_DIR / "endpoints.json").read_text(encoding="utf-8
 BOT = SETUP["user"]["id"]
 GUILD = SETUP["guilds"][0]["id"]
 CH = SETUP["guilds"][0]["channels"][0]["id"]
-# setup.json's token includes the "Bot " prefix (as Fauxcord's /_test/setup
+# setup.json's token includes the "Bot " prefix (as Cordsim's /_test/setup
 # expects); discord.py's Client.login() wants the raw token without it.
 TOKEN = SETUP["token"].removeprefix("Bot ")
 EMOJI = "\U0001f44d"  # thumbs up
@@ -103,16 +103,16 @@ PNG_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
 )
 
-Route.BASE = FAUXCORD_BASE
+Route.BASE = CORDSIM_BASE
 
 # `Client.connect()` never queries `GET /gateway/bot` -- it calls
 # `DiscordWebSocket.from_client()` without a `gateway` argument, which falls
 # back to `DiscordWebSocket.DEFAULT_GATEWAY` (a hardcoded
 # `wss://gateway.discord.gg/` class attribute), so `Route.BASE` alone does
-# not redirect the actual Gateway connection to Fauxcord (confirmed by
+# not redirect the actual Gateway connection to Cordsim (confirmed by
 # tracing a real run: it opens a websocket to `wss://gateway.discord.gg/`
 # and gets closed with code 4004 by the *real* Discord servers rejecting
-# the fake token -- not a Fauxcord-side rejection). `DEFAULT_GATEWAY` is a
+# the fake token -- not a Cordsim-side rejection). `DEFAULT_GATEWAY` is a
 # plain class attribute, so it's overridden the same way `Route.BASE` is.
 dgateway.DiscordWebSocket.DEFAULT_GATEWAY = yarl.URL(
     f"{ORIGIN.replace('http://', 'ws://').replace('https://', 'wss://')}/"
@@ -123,7 +123,7 @@ dgateway.DiscordWebSocket.DEFAULT_GATEWAY = yarl.URL(
 
 
 async def wait_healthy() -> None:
-    """Poll Fauxcord's `/_mock/health` endpoint until it responds ok.
+    """Poll Cordsim's `/_mock/health` endpoint until it responds ok.
 
     Retries up to 60 times, 1 second apart, matching the JS verifiers'
     startup wait loop.
@@ -137,14 +137,14 @@ async def wait_healthy() -> None:
             except aiohttp.ClientError:
                 pass  # not up yet
             await asyncio.sleep(1)
-    raise RuntimeError("fauxcord did not become healthy")
+    raise RuntimeError("cordsim did not become healthy")
 
 
 async def do_setup() -> None:
     """POST the shared setup payload.
 
     200/201 (created) and 409 (already set up by a prior run against a
-    reused Fauxcord container) both count as success. Retries with backoff
+    reused Cordsim container) both count as success. Retries with backoff
     on network errors/unexpected statuses, since a transient host I/O hiccup
     here previously caused a silent setup failure in another verifier (see
     js-oceanic/verify.mjs's doSetup docstring), producing a wave of bogus
@@ -173,17 +173,17 @@ async def do_setup() -> None:
 
 
 def _classify_gateway_error(err: BaseException | None) -> tuple[str, str]:
-    """Classify a Gateway connect failure as a Fauxcord bug or a lib issue.
+    """Classify a Gateway connect failure as a Cordsim bug or a lib issue.
 
     Historical note: this originally classified close code 4004 as a
-    Fauxcord-side bug (`resolveBotForIdentify()` not normalizing the
+    Cordsim-side bug (`resolveBotForIdentify()` not normalizing the
     unprefixed token discord.py sends). That row in `src/gateway/server.ts`
     was fixed. Later tracing showed the 4004 this classifier was actually
-    seeing came from *real* Discord's gateway, not Fauxcord: `Route.BASE`
+    seeing came from *real* Discord's gateway, not Cordsim: `Route.BASE`
     only redirects REST calls, and `Client.connect()` opened its websocket
     via the separate, hardcoded `DiscordWebSocket.DEFAULT_GATEWAY` --
     module-level code above now overrides that too, so a real client run
-    reaches Fauxcord's gateway and this path is no longer expected to
+    reaches Cordsim's gateway and this path is no longer expected to
     trigger. Kept as a defensive classifier in case of regression.
     @param err - The exception raised by `client.connect()`, if any.
     @returns A `(status, note)` tuple.
@@ -193,8 +193,8 @@ def _classify_gateway_error(err: BaseException | None) -> tuple[str, str]:
     )
     if is_auth_bug:
         return (
-            "fauxcord-fix",
-            'Fauxcord gateway IDENTIFY rejects the unprefixed token discord.py '
+            "cordsim-fix",
+            'Cordsim gateway IDENTIFY rejects the unprefixed token discord.py '
             'sends (matches real Discord protocol); bots.token is stored with a '
             '"Bot " prefix and resolveBotForIdentify() compares it verbatim '
             "(src/gateway/server.ts)",
@@ -414,7 +414,7 @@ async def main() -> None:
             "DELETE /channels/{channel_id}/messages/{message_id}/reactions/{emoji_name}/{user_id}": (
                 None,
                 "discord.py's Message.remove_reaction(emoji, member) always routes to the "
-                "/@me variant when member.id equals the bot's own id, and Fauxcord's setup "
+                "/@me variant when member.id equals the bot's own id, and Cordsim's setup "
                 "only registers one user; there is no way to drive the explicit {user_id} "
                 "branch through the public API without a fabricated id, so not exercised "
                 "to avoid a false result",

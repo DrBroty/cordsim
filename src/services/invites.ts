@@ -415,7 +415,7 @@ function persistTargetUserIds(
 
 /**
  * Sets (replaces) the target users for an invite. The mock processes the
- * file synchronously and immediately marks the job COMPLETED — Fauxcord is
+ * file synchronously and immediately marks the job COMPLETED — Cordsim is
  * a deterministic mock and does not simulate asynchronous delay.
  * @param db - Database
  * @param code - Invite code (caller must have already verified the invite exists)

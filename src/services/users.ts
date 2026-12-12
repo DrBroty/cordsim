@@ -221,7 +221,7 @@ export function getApplication(
   explicit_content_filter: number
   team: null
   /**
-   * Scopes the application is eligible to request via OAuth2. Fauxcord does
+   * Scopes the application is eligible to request via OAuth2. Cordsim does
    * not track real OAuth2 scope eligibility, so this is always an empty
    * array (schema-valid: the upstream spec places no `minItems` constraint
    * on this field).

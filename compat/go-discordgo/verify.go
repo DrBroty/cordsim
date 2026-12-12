@@ -106,11 +106,11 @@ func waitHealthy(origin string) error {
 		}
 		time.Sleep(1 * time.Second)
 	}
-	return fmt.Errorf("fauxcord did not become healthy")
+	return fmt.Errorf("cordsim did not become healthy")
 }
 
 // doSetup POSTs the shared setup payload. 200/201 and 409 (already set up
-// by a prior run against a reused Fauxcord container) both count as
+// by a prior run against a reused Cordsim container) both count as
 // success. It retries with backoff on network errors or unexpected
 // statuses, since a transient hiccup here previously caused setup to fail
 // silently and produced a wave of bogus "Unknown Guild/Channel" results
@@ -219,9 +219,9 @@ func verifyGateway(session *discordgo.Session, channelID string) gatewayResult {
 }
 
 func main() {
-	base := os.Getenv("FAUXCORD_BASE")
+	base := os.Getenv("CORDSIM_BASE")
 	if base == "" {
-		base = "http://fauxcord:3000/api/v10/"
+		base = "http://cordsim:3000/api/v10/"
 	}
 	if !strings.HasSuffix(base, "/") {
 		base += "/"
@@ -265,7 +265,7 @@ func main() {
 	const EMOJI = "👍"
 	const pngDataURI = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
 
-	// Redirect discordgo at Fauxcord. Setting EndpointAPI alone is NOT enough:
+	// Redirect discordgo at Cordsim. Setting EndpointAPI alone is NOT enough:
 	// discordgo derives the per-resource root vars (EndpointChannels,
 	// EndpointGuilds, ...) from it once at package-init time, so a later
 	// assignment doesn't propagate and requests would still hit real Discord.
@@ -308,7 +308,7 @@ func main() {
 	CODE := "compat"
 	EMOJI_ID := "600000000000000001"
 	// A message dedicated to the in-loop POST .../threads probe. The bootstrap
-	// below already starts a thread from MSG, and Discord (and Fauxcord) allows
+	// below already starts a thread from MSG, and Discord (and Cordsim) allows
 	// only one thread per message (error 160004), so reusing MSG would make the
 	// probe fail with "a thread has already been created for this message". A
 	// fresh message keeps that probe meaningful.
@@ -337,7 +337,7 @@ func main() {
 	if role, err := sess.GuildRoleCreate(GUILD, &discordgo.RoleParams{Name: "compat-role"}); err == nil {
 		ROLE = role.ID
 	}
-	// otherwise fall back: the @everyone role id == the guild id in fauxcord
+	// otherwise fall back: the @everyone role id == the guild id in cordsim
 	if wh, err := sess.WebhookCreate(CH, "compat-wh", ""); err == nil {
 		WEBHOOK_ID = wh.ID
 		WEBHOOK_TOKEN = wh.Token
@@ -690,7 +690,7 @@ func main() {
 	// PUT/POST that creates the resource they act on (e.g. ban DELETE/GET
 	// before the PUT that creates the ban). Running all non-DELETEs first,
 	// then DELETEs last, avoids false "Unknown X" errors from resource-
-	// lifecycle ordering rather than real Fauxcord/library bugs (same fix
+	// lifecycle ordering rather than real Cordsim/library bugs (same fix
 	// as the JS verifiers).
 	ordered := make([]endpoint, len(endpoints))
 	copy(ordered, endpoints)

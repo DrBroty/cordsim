@@ -1,6 +1,6 @@
 # Library Connection Guide
 
-How to point each Discord library at Fauxcord.  
+How to point each Discord library at Cordsim.  
 In most cases, **swapping the base URL is all it takes**.
 
 ---
@@ -59,7 +59,7 @@ import asyncio
 import discord
 import discord.http as dhttp
 
-# Point at Fauxcord
+# Point at Cordsim
 dhttp.Route.BASE = "http://localhost:3000/api/v10"
 
 async def main():
@@ -89,7 +89,7 @@ asyncio.run(main())
 
 - **discord.py 2.7+** uses `/channels/{id}/messages/pins/{mid}` for the pin API  
   (the old `/channels/{id}/pins/{mid}` is also implemented, so both work)
-- `webhook.send(wait=True)` is sent as `?wait=1` (Fauxcord supports both)
+- `webhook.send(wait=True)` is sent as `?wait=1` (Cordsim supports both)
 
 **Supported versions**: discord.py 2.x (verified with 2.7.1)
 
@@ -125,7 +125,7 @@ var webhook = await guildChannel.CreateWebhookAsync("MyWebhook");
 
 **Notes**:
 
-- Discord.Net calls `GET /oauth2/applications/@me` at login (Fauxcord supports this)
+- Discord.Net calls `GET /oauth2/applications/@me` at login (Cordsim supports this)
 - Cast to `IRestTextChannel` before calling `CreateWebhookAsync`
 
 **Supported versions**: Discord.Net 3.x (verified with 3.20.0)  
@@ -146,7 +146,7 @@ import (
 )
 
 func main() {
-    // Point at Fauxcord
+    // Point at Cordsim
     discordgo.EndpointAPI = "http://localhost:3000/api/v10/"
 
     s, err := discordgo.New("Bot your-token")
@@ -172,7 +172,7 @@ func main() {
 
 **Notes**:
 
-- `discordgo.ChannelMessageSend()` sends requests containing `embeds: null` (Fauxcord supports this)
+- `discordgo.ChannelMessageSend()` sends requests containing `embeds: null` (Cordsim supports this)
 
 **Supported versions**: verified with discordgo v0.29.0
 
@@ -192,7 +192,7 @@ func main() {
 
 ## Library compatibility matrix
 
-Fauxcord tracks compatibility for 21 Discord libraries across 8 languages (JS/TS, Python, Go, C#, JVM, Rust, C, C++) using a
+Cordsim tracks compatibility for 21 Discord libraries across 8 languages (JS/TS, Python, Go, C#, JVM, Rust, C, C++) using a
 Docker-based verification harness under [`compat/`](../compat/README.md). Every
 library is exercised against the full set of implemented endpoints inside its own
 language-specific container, so results are reproducible and independent of the
@@ -217,19 +217,19 @@ The summary below reflects the latest state of that matrix.
 | Discord.Net.Rest          | C#       | `RestClientProvider`                                     | ✅ Verified (62/87 pass, 25 N/A, 0 lib-issue)  | ✅ pass   |
 | DSharpPlus 5.x            | C#       | ❌ Not possible (compile-time `const string`)            | ⛔ Blocked                                      | ⛔ blocked |
 | DSharpPlus 4.x            | C#       | ❌ Not possible (compile-time `const string`)            | ⛔ Blocked                                      | ⛔ blocked |
-| JDA                       | JVM      | `RestConfig#setBaseUrl`                                  | ✅ Verified (62/87 pass, 23 N/A, 2 lib-issue)  | ✅ pass (2 Fauxcord Gateway bugs found & fixed) |
+| JDA                       | JVM      | `RestConfig#setBaseUrl`                                  | ✅ Verified (62/87 pass, 23 N/A, 2 lib-issue)  | ✅ pass (2 Cordsim Gateway bugs found & fixed) |
 | Discord4J                 | JVM      | Custom `discordBaseUrl` via `RouterOptions`              | ✅ Verified (61/87 pass, 25 N/A, 1 lib-issue)  | ❌ lib-issue (requires zlib-stream compression) |
 | Javacord                  | JVM      | ❌ Not usable (hardcoded host + requires Gateway login)  | ⛔ Blocked                                      | ⛔ blocked |
 | Kord                      | JVM      | Ktor `HttpRequestPipeline.Before` interceptor            | ✅ Verified (68/87 pass, 17 N/A, 2 lib-issue)  | ❌ lib-issue (client-side token-shape check) |
 | Serenity                  | Rust     | `HttpBuilder::proxy(url)`                                | ✅ Verified (71/87 pass, 16 N/A, 0 lib-issue)  | ✅ pass   |
-| Twilight                  | Rust     | `ClientBuilder::proxy(host, use_http)`                   | ✅ Verified (72/87 pass, 13 N/A, 2 lib-issue)  | ✅ pass (required a genuine Fauxcord fix) |
+| Twilight                  | Rust     | `ClientBuilder::proxy(host, use_http)`                   | ✅ Verified (72/87 pass, 13 N/A, 2 lib-issue)  | ✅ pass (required a genuine Cordsim fix) |
 | DPP                       | C++      | ❌ Not possible (hardcoded transport, no override hook)  | ⛔ Blocked                                      | ⛔ blocked |
 | Concord                   | C        | `struct discord_config.base_url`                         | ✅ Verified (53/87 pass, 16 N/A, 18 lib-issue) | ❌ lib-issue (sends `intents` as a string) |
 | Sleepy Discord            | C++      | ❌ Not possible (hardcoded host + scheme literal)        | ⛔ Blocked                                      | ⛔ blocked |
 
 Legend: ✅ verified and working · ❌ lib-issue (genuine library-side limitation,
-not a Fauxcord bug) · ⛔ confirmed technical blocker (cannot point the library
-at Fauxcord at all).
+not a Cordsim bug) · ⛔ confirmed technical blocker (cannot point the library
+at Cordsim at all).
 
 ### How verification runs
 

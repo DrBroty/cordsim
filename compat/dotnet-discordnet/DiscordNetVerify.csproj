@@ -9,7 +9,7 @@
       InvariantGlobalization must stay OFF: Discord.Net.Rest parses locale strings (e.g.
       Guild.PreferredLocale) via CultureInfo.GetCultureInfo(name), which throws under
       invariant-globalization mode for any non-invariant culture name. That's a verifier
-      self-inflicted limitation, not a real Fauxcord/Discord.Net compatibility issue
+      self-inflicted limitation, not a real Cordsim/Discord.Net compatibility issue
       (confirmed via a real run: GET /guilds/{guild_id} failed with "Only the invariant
       culture is supported in globalization-invariant mode" until this was turned off).
     -->

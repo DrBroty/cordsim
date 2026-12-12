@@ -368,7 +368,7 @@ export function diffOperation(
     )
     for (const c of respDiff.suppressedTypeChanged)
       lines.push(
-        `- 🔇 \`${c.field}\`: \`${c.oldType}\` → \`${c.newType}\` _(Fauxcord always returns a fixed value for this field — see spec/enum-noise.ts)_`
+        `- 🔇 \`${c.field}\`: \`${c.oldType}\` → \`${c.newType}\` _(Cordsim always returns a fixed value for this field — see spec/enum-noise.ts)_`
       )
   }
 
@@ -533,7 +533,7 @@ export function runSpecDiff(
     lines.push(
       '### 🔍 Implemented Endpoint Schema Changes',
       '',
-      '_Detailed field-level diff for Fauxcord-implemented endpoints:_',
+      '_Detailed field-level diff for Cordsim-implemented endpoints:_',
       '',
       ...implementedDiffs,
       ''
@@ -542,7 +542,7 @@ export function runSpecDiff(
 
   if (nonImplementedChanged.length > 0) {
     lines.push(
-      '### 📊 Other Changed Endpoints (not implemented in Fauxcord)',
+      '### 📊 Other Changed Endpoints (not implemented in Cordsim)',
       '',
       `${nonImplementedChanged.length} non-implemented endpoint(s) have schema changes:`,
       ''

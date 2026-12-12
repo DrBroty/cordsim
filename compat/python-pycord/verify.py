@@ -33,7 +33,7 @@ assessments based on Pycord being a REST-plumbing-preserving fork:
   `https://discord.com/api/v{version}`. Assigning `Route.BASE` is therefore
   a no-op that leaves all traffic pointed at the real Discord, so we
   override the property itself: `Route.base = property(lambda self:
-  FAUXCORD_BASE)`.
+  CORDSIM_BASE)`.
 * Login (confidence: high): per the same reasoning, `discord.Client.login()`
   is assumed to take the bot token *without* the `"Bot "` prefix, matching
   discord.py's convention. Pycord also offers `discord.Bot` (a `Client`
@@ -59,7 +59,7 @@ assessments based on Pycord being a REST-plumbing-preserving fork:
   discord.py's `Message.remove_reaction(emoji, member)` internal branching
   (routes to `/@me` whenever `member.id` matches the bot's own id), inherited
   unmodified from the pre-fork codebase. Same `n-a` treatment as the other
-  two verifiers in this harness, same reasoning: Fauxcord's setup only
+  two verifiers in this harness, same reasoning: Cordsim's setup only
   registers one user, so the explicit-{user_id} branch cannot be driven
   through the public API without a fabricated id.
 * OAuth2: Pycord's bot `Client`/`Bot` is assumed not to implement the OAuth2
@@ -89,7 +89,7 @@ assessments based on Pycord being a REST-plumbing-preserving fork:
   common/endpoints.json sometimes lists a DELETE/GET before the PUT/POST
   that creates the resource it acts on. Running every non-DELETE call
   first, then all DELETEs last, avoids false "Unknown X" errors caused by
-  resource-lifecycle ordering rather than real library/Fauxcord bugs.
+  resource-lifecycle ordering rather than real library/Cordsim bugs.
 * Shared-resource DELETEs (`DELETE /channels/{channel_id}`,
   `DELETE /guilds/{guild_id}/members/{user_id}`,
   `DELETE /guilds/{guild_id}/roles/{role_id}`,
@@ -115,8 +115,8 @@ from discord.http import Route
 
 # --- configuration -----------------------------------------------------
 
-FAUXCORD_BASE = os.environ.get("FAUXCORD_BASE", "http://fauxcord:3000/api/v10")
-ORIGIN = re.sub(r"/api/v10$", "", FAUXCORD_BASE)
+CORDSIM_BASE = os.environ.get("CORDSIM_BASE", "http://cordsim:3000/api/v10")
+ORIGIN = re.sub(r"/api/v10$", "", CORDSIM_BASE)
 
 COMMON_DIR = Path(__file__).resolve().parent / "common"
 SETUP = json.loads((COMMON_DIR / "setup.json").read_text(encoding="utf-8"))
@@ -125,7 +125,7 @@ ENDPOINTS = json.loads((COMMON_DIR / "endpoints.json").read_text(encoding="utf-8
 BOT = SETUP["user"]["id"]
 GUILD = SETUP["guilds"][0]["id"]
 CH = SETUP["guilds"][0]["channels"][0]["id"]
-# setup.json's token includes the "Bot " prefix (as Fauxcord's /_test/setup
+# setup.json's token includes the "Bot " prefix (as Cordsim's /_test/setup
 # expects); Pycord's Client.login() is assumed to want the raw token
 # without it, matching discord.py's convention (see module docstring).
 TOKEN = SETUP["token"].removeprefix("Bot ")
@@ -135,20 +135,20 @@ PNG_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
 )
 
-# Point Pycord's REST layer at Fauxcord instead of the real Discord API.
+# Point Pycord's REST layer at Cordsim instead of the real Discord API.
 # Unlike discord.py's mutable `Route.BASE` class attribute, Pycord 2.6.x
 # builds every request URL from a read-only `Route.base` *property* that
 # hardcodes `https://discord.com/api/v{version}`, so assigning `Route.BASE`
 # has no effect and all traffic would still hit the real Discord (which
 # rejects the fake token with 401). Override the property itself instead.
-Route.base = property(lambda self: FAUXCORD_BASE)
+Route.base = property(lambda self: CORDSIM_BASE)
 
 
 # --- bootstrap helpers ---------------------------------------------------
 
 
 async def wait_healthy() -> None:
-    """Poll Fauxcord's `/_mock/health` endpoint until it responds ok.
+    """Poll Cordsim's `/_mock/health` endpoint until it responds ok.
 
     Retries up to 60 times, 1 second apart, matching the other verifiers'
     startup wait loop.
@@ -162,7 +162,7 @@ async def wait_healthy() -> None:
             except aiohttp.ClientError:
                 pass  # not up yet
             await asyncio.sleep(1)
-    raise RuntimeError("fauxcord did not become healthy")
+    raise RuntimeError("cordsim did not become healthy")
 
 
 async def do_setup() -> None:
@@ -199,13 +199,13 @@ async def do_setup() -> None:
 def _classify_gateway_error(
     err: BaseException | None, background_note: str | None = None
 ) -> tuple[str, str]:
-    """Classify a Gateway connect failure as a Fauxcord bug or a lib issue.
+    """Classify a Gateway connect failure as a Cordsim bug or a lib issue.
 
     Pycord is assumed, like discord.py (the pre-fork codebase this verifier's
     Gateway handling mirrors), to send the raw bot token (no "Bot " prefix)
     in the IDENTIFY payload's `token` field, matching real Discord's Gateway
     protocol -- the "Bot " prefix is an HTTP Authorization-header convention
-    only. Fauxcord's gateway now accepts the IDENTIFY token with or without
+    only. Cordsim's gateway now accepts the IDENTIFY token with or without
     the "Bot " prefix, so this classifier is expected to be dead code in
     normal operation; kept (same as compat/python-discordpy/verify.py and
     compat/js-discordjs/verify.mjs) as a diagnostic in case a regression
@@ -222,8 +222,8 @@ def _classify_gateway_error(
     )
     if is_auth_bug:
         return (
-            "fauxcord-fix",
-            "Fauxcord gateway IDENTIFY rejected the token Pycord sent with "
+            "cordsim-fix",
+            "Cordsim gateway IDENTIFY rejected the token Pycord sent with "
             "close code 4004 (Authentication Failed); see "
             "compat/python-discordpy/verify.py's _classify_gateway_error for "
             "the original finding against src/gateway/server.ts",
@@ -446,7 +446,7 @@ async def main() -> None:
                 None,
                 "assumed (by analogy with discord.py, the pre-fork codebase) that "
                 "Message.remove_reaction(emoji, member) always routes to the /@me variant "
-                "when member.id equals the bot's own id, and Fauxcord's setup only "
+                "when member.id equals the bot's own id, and Cordsim's setup only "
                 "registers one user; there is no way to drive the explicit {user_id} "
                 "branch through the public API without a fabricated id, so not exercised "
                 "to avoid a false result",
@@ -811,7 +811,7 @@ async def main() -> None:
             # present in discord.py) awaits _add_default_sounds() -- which
             # calls GET /soundboard-default-sounds -- as part of its
             # internal ready sequence, *before* dispatching the public
-            # on_ready event. Fauxcord does not implement that endpoint
+            # on_ready event. Cordsim does not implement that endpoint
             # (spec/manifest.ts has no soundboard routes), so the 404
             # raises inside that background task and on_ready never fires;
             # neither connect_task nor ready_task ever surfaces the real

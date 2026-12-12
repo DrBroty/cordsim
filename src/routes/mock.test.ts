@@ -18,7 +18,7 @@ describe('Mock infrastructure API', () => {
 
   beforeEach(async () => {
     db = initializeDatabase(':memory:')
-    uploadPath = await mkdtemp(path.join(tmpdir(), 'fauxcord-mock-'))
+    uploadPath = await mkdtemp(path.join(tmpdir(), 'cordsim-mock-'))
     app = new Hono()
     app.route('/', createMockRoutes(db, uploadPath))
   })

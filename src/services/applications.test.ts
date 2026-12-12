@@ -230,7 +230,7 @@ describe('application attachment service', () => {
   })
 
   it('stores an uploaded attachment at the URL-backed path', async () => {
-    uploadPath = await mkdtemp(path.join(tmpdir(), 'fauxcord-app-test-'))
+    uploadPath = await mkdtemp(path.join(tmpdir(), 'cordsim-app-test-'))
     const attachment = await saveApplicationAttachment(
       uploadPath,
       'http://localhost:3000',

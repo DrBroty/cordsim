@@ -8,7 +8,7 @@ const applicationId = '100000000000000001'
 const guildId = '100000000000000002'
 const channelId = '100000000000000003'
 
-describe('Fauxcord control APIs over a real server', () => {
+describe('Cordsim control APIs over a real server', () => {
   let close: (() => Promise<void>) | undefined
 
   afterEach(async () => {

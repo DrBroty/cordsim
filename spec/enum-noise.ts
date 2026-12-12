@@ -1,7 +1,7 @@
 /**
  * @file enum-noise.ts
  * @description Declares response fields where an upstream spec change that only
- * adds `oneOf` enum choices is known to be harmless, because Fauxcord always
+ * adds `oneOf` enum choices is known to be harmless, because Cordsim always
  * returns a fixed value for that field regardless of how many choices the
  * upstream enum has.
  *
@@ -23,7 +23,7 @@ export interface EnumNoiseEntry {
   method: 'get' | 'post' | 'put' | 'patch' | 'delete'
   /** Response field name (top-level property name in the response schema). */
   field: string
-  /** Why this field is exempt (must reference the fixed value Fauxcord returns). */
+  /** Why this field is exempt (must reference the fixed value Cordsim returns). */
   reason: string
 }
 

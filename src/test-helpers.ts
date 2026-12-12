@@ -53,7 +53,7 @@ import type { SessionManager } from './gateway/session'
 import type { ContractFixture } from '../spec/manifest'
 
 const TEST_BASE_URL = 'http://localhost:3000'
-const TEST_UPLOAD_PATH = '/tmp/fauxcord-test-uploads'
+const TEST_UPLOAD_PATH = '/tmp/cordsim-test-uploads'
 
 /** DB/App pair for testing */
 export interface TestContext {
@@ -373,7 +373,7 @@ export function createContractFixture(db: Database): ContractFixture {
     `UPDATE scheduled_events SET channel_id = NULL, entity_type = 3,
        entity_metadata = ?, scheduled_end_time = '2030-01-01T01:00:00.000Z'
      WHERE id = ?`
-  ).run(JSON.stringify({ location: 'Fauxcord' }), scheduledEventId)
+  ).run(JSON.stringify({ location: 'Cordsim' }), scheduledEventId)
   const scheduledEventExceptionId = generateSnowflake()
   db.prepare(
     `INSERT INTO scheduled_event_exceptions
@@ -603,7 +603,7 @@ export async function createRealServer(
 ): Promise<RealServerContext> {
   const uploadPath =
     options.uploadPath ??
-    (await mkdtemp(path.join(tmpdir(), 'fauxcord-contract-')))
+    (await mkdtemp(path.join(tmpdir(), 'cordsim-contract-')))
   let db: Database | undefined
   let unsubscribeGateway: (() => void) | undefined
   let server: ReturnType<typeof serveWithGateway> | undefined
@@ -1382,7 +1382,7 @@ export async function seedDisposableUploadedFile(
   uploadDirectory: string
 }> {
   const uploadDirectory = await mkdtemp(
-    path.join(tmpdir(), 'fauxcord-upload-fixture-')
+    path.join(tmpdir(), 'cordsim-upload-fixture-')
   )
   const filename = 'fixture.txt'
   const filePath = path.join(uploadDirectory, filename)

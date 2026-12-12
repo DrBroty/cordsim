@@ -7,7 +7,7 @@ dist/
 .env
 .env.local
 coverage/
-.fauxcord-exploration/
+.cordsim-exploration/
 .venv*/
 *.log
 spec/openapi.upstream.json

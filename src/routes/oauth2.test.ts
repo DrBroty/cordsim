@@ -207,7 +207,7 @@ describe('OAuth2 API', () => {
       const response = await app.request('/oauth2/keys')
       expect(response.status).toBe(200)
       await expect(response.json()).resolves.toMatchObject({
-        keys: [{ kid: 'fauxcord-local-key', alg: 'RS256' }],
+        keys: [{ kid: 'cordsim-local-key', alg: 'RS256' }],
       })
     })
   })

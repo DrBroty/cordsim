@@ -1,7 +1,7 @@
 # Sleepy Discord (github.com/yourWaifu/sleepy-discord) — `⛔blocked`
 
 No verifier is scaffolded here. This file records the research and evidence
-for why Sleepy Discord cannot be pointed at Fauxcord, mirroring the rigor of
+for why Sleepy Discord cannot be pointed at Cordsim, mirroring the rigor of
 `cpp-dpp/README.md` and `jvm-jda/README.md`.
 
 ## Summary
@@ -31,7 +31,7 @@ Discord's public API:
 - no environment variable or compile-time `#define` documented in the public
   headers (`include/sleepy_discord/*.h`) that repoints it.
 
-The scheme is likewise the literal `https://`, while Fauxcord serves plain
+The scheme is likewise the literal `https://`, while Cordsim serves plain
 HTTP only (`docs/getting-started.md`) — so, exactly as with Eris
 (`js-eris/verify.mjs`) and DPP (`cpp-dpp/README.md`), there are two
 independent obstacles (hardcoded host *and* hardcoded HTTPS) with no public
@@ -47,7 +47,7 @@ Sleepy Discord is recorded as **`⛔blocked`** for all canonical endpoints in
 script is provided, and no `verify-sleepy` service is registered in
 `compat/compose.yaml`, since there is no code path (using Sleepy
 Discord's public, documented API) that reaches a runnable state against
-Fauxcord.
+Cordsim.
 
 ## Confidence notes
 

@@ -29,7 +29,7 @@ describe('application routes', () => {
     ;({ applicationId, ownerId } = seedApplicationOwner(db))
     token = 'Bot applications-test'
     seedBot(db, token, applicationId)
-    uploadPath = await mkdtemp(path.join(tmpdir(), 'fauxcord-app-route-'))
+    uploadPath = await mkdtemp(path.join(tmpdir(), 'cordsim-app-route-'))
     app = new Hono<AppEnv>()
     app.route('/', createMockRoutes(db, uploadPath))
     app.use('*', createAuthMiddleware(db, false))

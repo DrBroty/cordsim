@@ -51,8 +51,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * JDA's public API has no REST-only client mode: {@code JDABuilder.build()} always opens the
  * Gateway WebSocket and {@code awaitReady()} blocks until HELLO -&gt; IDENTIFY -&gt; READY
  * completes (see the superseded {@code compat/jvm-jda/README.md} history for the prior
- * {@code ⛔blocked} verdict, which held only while Fauxcord had no Gateway server at all).
- * Fauxcord's Gateway implementation (#102/#107) removes that blocker: {@code awaitReady()} now
+ * {@code ⛔blocked} verdict, which held only while Cordsim had no Gateway server at all).
+ * Cordsim's Gateway implementation (#102/#107) removes that blocker: {@code awaitReady()} now
  * completes successfully against it, confirmed by a throwaway probe before this verifier was
  * written (Task 16, Step 1).
  *
@@ -62,7 +62,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * <b>separate</b> concern: JDA's default {@code SessionController#getGateway()} is hardcoded to
  * {@code wss://gateway.discord.gg/} and never consults {@code RestConfig}'s base URL (confirmed
  * by wire-sniffing during the Step 1 probe — the WebSocket connection never touched a proxy
- * placed in front of Fauxcord's REST base). The only way to redirect the Gateway connection
+ * placed in front of Cordsim's REST base). The only way to redirect the Gateway connection
  * itself is a custom {@link SessionControllerAdapter} overriding {@link
  * SessionControllerAdapter#getGateway()}. Anyone else pointing JDA at a mock/proxy back-end will
  * hit this same wall — it is not mentioned in {@code RestConfig}'s javadoc.
@@ -102,7 +102,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * have no dedicated "fetch fresh over REST" method in JDA's public API — by design, JDA expects
  * consumers to read this data from its Gateway-populated cache ({@link JDA#getTextChannelById},
  * {@link Guild#getRoles()}, {@link Guild#getMemberCache()}, etc.), which is how any real bot
- * built on JDA actually reads this data. Since the cache is populated from Fauxcord's own
+ * built on JDA actually reads this data. Since the cache is populated from Cordsim's own
  * Gateway dispatches (the same handshake proven in Step 1), these are recorded "pass" when the
  * cache read completes without throwing, not "n-a".
  *
@@ -113,7 +113,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * ListenerAdapter} is registered, and confirms {@link MessageReceivedEvent} fires with matching
  * content. {@code GUILD_MESSAGES} and {@code MESSAGE_CONTENT} intents are requested explicitly
  * (via {@code createLight}'s intents overload) since JDA suppresses message-content delivery to
- * event listeners without them, even though Fauxcord itself does not gate dispatches by intent.
+ * event listeners without them, even though Cordsim itself does not gate dispatches by intent.
  */
 public final class Verify {
 
@@ -203,11 +203,11 @@ public final class Verify {
     }
 
     public static void main(String[] args) throws Exception {
-        String fauxcordBase = System.getenv().getOrDefault("FAUXCORD_BASE", "http://fauxcord:3000/api/v10");
-        if (!fauxcordBase.endsWith("/")) {
-            fauxcordBase += "/";
+        String cordsimBase = System.getenv().getOrDefault("CORDSIM_BASE", "http://cordsim:3000/api/v10");
+        if (!cordsimBase.endsWith("/")) {
+            cordsimBase += "/";
         }
-        String origin = fauxcordBase.replaceFirst("api/v10/?$", "");
+        String origin = cordsimBase.replaceFirst("api/v10/?$", "");
         while (origin.endsWith("/")) {
             origin = origin.substring(0, origin.length() - 1);
         }
@@ -228,8 +228,8 @@ public final class Verify {
 
         // See the class javadoc's "Base URL override" section: the Gateway WebSocket URL is not
         // covered by RestConfig and needs this separate override.
-        final String wsBase = fauxcordBase.replaceFirst("^http", "ws").replaceFirst("api/v10/?$", "");
-        final String apiBase = fauxcordBase;
+        final String wsBase = cordsimBase.replaceFirst("^http", "ws").replaceFirst("api/v10/?$", "");
+        final String apiBase = cordsimBase;
 
         MessageListener listener = new MessageListener();
         JDA jda = JDABuilder.createLight(rawToken, EnumSet.of(GatewayIntent.GUILD_MESSAGES, GatewayIntent.MESSAGE_CONTENT))
@@ -594,7 +594,7 @@ public final class Verify {
         }
     }
 
-    /** Polls the Fauxcord health endpoint until it responds 200 OK, or throws after ~60s. */
+    /** Polls the Cordsim health endpoint until it responds 200 OK, or throws after ~60s. */
     private static void waitHealthy(HttpClient http, String origin) throws Exception {
         for (int i = 0; i < 60; i++) {
             try {
@@ -608,12 +608,12 @@ public final class Verify {
             }
             Thread.sleep(1000);
         }
-        throw new IllegalStateException("fauxcord did not become healthy");
+        throw new IllegalStateException("cordsim did not become healthy");
     }
 
     /**
      * POSTs the shared setup payload. 200/201 (created) and 409 (already set up by a prior run
-     * against a reused Fauxcord container) both count as success. Retries with backoff on
+     * against a reused Cordsim container) both count as success. Retries with backoff on
      * network errors or unexpected statuses, matching the other verifiers' setup helper.
      */
     private static void doSetup(HttpClient http, String origin, String rawSetupJson) throws Exception {

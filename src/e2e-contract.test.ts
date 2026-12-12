@@ -335,7 +335,7 @@ describe('real HTTP contract fixture', () => {
   }, 120_000)
 
   it('cleans resources when server startup fails', async () => {
-    const uploadPath = await mkdtemp(path.join(tmpdir(), 'fauxcord-failure-'))
+    const uploadPath = await mkdtemp(path.join(tmpdir(), 'cordsim-failure-'))
     let db: Database | undefined
     let server: Awaited<ReturnType<typeof createRealServer>> | undefined
     let error: unknown
@@ -365,7 +365,7 @@ describe('real HTTP contract fixture', () => {
   })
 
   it('propagates an asynchronous startup error and cleans resources', async () => {
-    const uploadPath = await mkdtemp(path.join(tmpdir(), 'fauxcord-async-'))
+    const uploadPath = await mkdtemp(path.join(tmpdir(), 'cordsim-async-'))
     const expected = new Error('injected async startup failure')
     let closeCalls = 0
     let db: Database | undefined
