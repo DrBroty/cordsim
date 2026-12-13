@@ -24,7 +24,10 @@ import {
   createMessage,
 } from '../services/messages'
 import { getChannel } from '../services/channels'
-import { getInteractionFollowupTarget } from '../services/interactions'
+import {
+  getInteractionFollowupTarget,
+  MESSAGE_FLAG_LOADING,
+} from '../services/interactions'
 import {
   validateWebhookExecute,
   validateWebhookUpdate,
@@ -486,7 +489,17 @@ export function createWebhookRoutes(db: Database, baseUrl: string): Hono {
       embeds?: unknown[]
       components?: unknown[] | null
     }>()
-    const updated = updateMessage(db, messageId, payload, baseUrl)
+    const edited = updateMessage(db, messageId, payload, baseUrl)
+    // Editing the deferred placeholder ends the "thinking..." state
+    const updated =
+      edited && (edited.flags & MESSAGE_FLAG_LOADING) !== 0
+        ? updateMessage(
+            db,
+            messageId,
+            { flags: edited.flags & ~MESSAGE_FLAG_LOADING },
+            baseUrl
+          )
+        : edited
     if (!updated) {
       const err = discordError(
         DiscordErrorCode.UNKNOWN_MESSAGE,

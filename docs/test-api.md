@@ -280,6 +280,15 @@ With HTTP delivery, `502` when the bot did not give a valid answer:
 An empty 2xx body is accepted: the bot may answer through
 `POST /interactions/:id/:token/callback` instead.
 
+How the initial response maps to `GET|PATCH|DELETE
+/webhooks/:application_id/:token/messages/@original`, as on Discord:
+
+| Callback type | `@original` is |
+| ------------- | -------------- |
+| `4` message   | the new message |
+| `5` deferred  | a placeholder message with the `LOADING` flag (`1 << 7`, plus `EPHEMERAL` if requested); the first `PATCH @original` fills it in and clears `LOADING` |
+| `6` deferred update, `7` update message | the component's source message |
+
 ---
 
 ## `PUT /_test/applications/:applicationId/interactions-endpoint` — Set the Interactions Endpoint URL
