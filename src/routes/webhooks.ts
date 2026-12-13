@@ -67,6 +67,8 @@ function createFollowupOrWebhookMessage(
           username: payload.username as string | undefined,
           tts: payload.tts as boolean | undefined,
           embeds: payload.embeds as unknown[] | undefined,
+          components: payload.components as unknown[] | null | undefined,
+          flags: payload.flags as number | undefined,
         },
         baseUrl
       )
@@ -80,6 +82,8 @@ function createFollowupOrWebhookMessage(
           content: payload.content as string | undefined,
           tts: payload.tts as boolean | undefined,
           embeds: payload.embeds as unknown[] | undefined,
+          components: payload.components as unknown[] | null | undefined,
+          flags: payload.flags as number | undefined,
         },
         baseUrl
       )
@@ -480,6 +484,7 @@ export function createWebhookRoutes(db: Database, baseUrl: string): Hono {
     const payload = await c.req.json<{
       content?: string
       embeds?: unknown[]
+      components?: unknown[] | null
     }>()
     const updated = updateMessage(db, messageId, payload, baseUrl)
     if (!updated) {
@@ -560,6 +565,7 @@ export function createWebhookRoutes(db: Database, baseUrl: string): Hono {
     const payload = await c.req.json<{
       content?: string
       embeds?: unknown[]
+      components?: unknown[] | null
     }>()
 
     const updated = updateMessage(db, messageId, payload, baseUrl)

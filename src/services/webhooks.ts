@@ -249,6 +249,9 @@ export interface WebhookExecuteParams {
   username?: string
   tts?: boolean
   embeds?: unknown[]
+  /** Message components (null is treated as an empty array) */
+  components?: unknown[] | null
+  flags?: number
 }
 
 /**
@@ -292,6 +295,8 @@ export function executeWebhook(
       content: params.content,
       tts: params.tts,
       embeds: params.embeds,
+      components: params.components,
+      flags: params.flags,
     },
     baseUrl
   )

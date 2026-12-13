@@ -314,6 +314,49 @@ Deleting the bot via `DELETE /_test/setup/:token` removes it too;
 
 ---
 
+## `POST /_test/guilds/:guildId/members` — A user joins a guild
+
+Adds an existing user (for example one created via `POST /_test/users`) to a
+guild and dispatches `GUILD_MEMBER_ADD`, as if the user had joined.
+
+```bash
+curl -X POST http://localhost:3000/_test/guilds/222222222222222222/members \
+  -H "Content-Type: application/json" \
+  -d '{"user_id": "555555555555555555", "roles": [], "nick": null}'
+```
+
+| Field       | Required | Description                                               |
+| ----------- | -------- | --------------------------------------------------------- |
+| `user_id`   | ✅       | ID of an existing user                                    |
+| `nick`      | —        | Nickname (`null` or omitted: none)                        |
+| `roles`     | —        | Role IDs of this guild (the `@everyone` ID is ignored)    |
+| `joined_at` | —        | ISO 8601 join time (default: now)                         |
+
+**Response**: `201` with the guild member object. `400` for invalid fields,
+`404` with `reason` (`unknown_guild`, `unknown_user`, `unknown_role`), `409`
+when the user is already a member.
+
+`DELETE /_test/guilds/:guildId/members/:userId` makes the member leave
+(`GUILD_MEMBER_REMOVE`): `204`, or `404` when the user is not a member.
+
+---
+
+## `PUT /_test/channels/:channelId/messages/:messageId/reactions/:emoji/:userId` — A user reacts
+
+Adds a reaction as the given (non-bot) user and dispatches
+`MESSAGE_REACTION_ADD`. `:emoji` is a URL-encoded Unicode emoji or
+`name:id` for a custom emoji. `DELETE` on the same path removes it again
+(`MESSAGE_REACTION_REMOVE`).
+
+```bash
+curl -X PUT "http://localhost:3000/_test/channels/333333333333333333/messages/444444444444444444/reactions/%F0%9F%91%8D/555555555555555555"
+```
+
+**Response**: `204`. `404` with `reason` (`unknown_message`, `unknown_user`,
+or for `DELETE` `not_found` when the user has not reacted with that emoji).
+
+---
+
 ## `POST /_test/polls/:messageId/votes` — Inject a poll vote
 
 Registers a vote from a pre-registered user (typically one created via

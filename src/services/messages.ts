@@ -67,6 +67,8 @@ export interface MessageRow {
   type: number
   flags: number
   referenced_message_id: string | null
+  /** JSON array of message components (`[]` when none; optional for hand-built rows) */
+  components?: string
   created_at: string
   edited_at: string | null
 }
@@ -161,8 +163,8 @@ export interface MessageObject {
   mention_roles: never[]
   attachments: AttachmentObject[]
   embeds: unknown[]
-  /** Message components (slash command components, always empty in the mock) */
-  components: never[]
+  /** Message components (stored as sent: buttons, select menus, Components V2) */
+  components: unknown[]
   /** Reaction list (the field itself is omitted when there are no reactions) */
   reactions?: ReactionObject[]
   pinned: boolean
@@ -200,6 +202,21 @@ export function getGuildIdForChannel(
     .prepare('SELECT guild_id FROM channels WHERE id = ?')
     .get(channelId) as { guild_id: string | null } | undefined
   return row?.guild_id ?? undefined
+}
+
+/**
+ * Parses the stored components JSON of a message row.
+ * @param raw - Stored JSON (may be undefined for rows from old databases)
+ * @returns Components array (empty when missing or unreadable)
+ */
+function parseComponents(raw: string | undefined): unknown[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -256,7 +273,7 @@ export function toMessageObject(
     embeds: embeds
       .toSorted((a, b) => a.position - b.position)
       .map((e) => JSON.parse(e.data) as unknown),
-    components: [],
+    components: parseComponents(row.components),
     pinned: row.pinned === 1,
     type: row.type,
     flags: row.flags,
@@ -442,6 +459,8 @@ export interface MessageCreateParams {
   }[]
   messageReference?: { message_id?: string }
   flags?: number
+  /** Message components (null is treated as an empty array) */
+  components?: unknown[] | null
   /** Poll to attach; persisted before the message is hydrated and dispatched */
   poll?: PollCreateParams
 }
@@ -495,8 +514,8 @@ export function createMessage(
 ): MessageObject {
   db.transaction(() => {
     db.prepare(
-      `INSERT INTO messages (id, channel_id, author_id, author_token, content, tts, flags, referenced_message_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO messages (id, channel_id, author_id, author_token, content, tts, flags, referenced_message_id, components)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       params.messageId,
       params.channelId,
@@ -505,7 +524,8 @@ export function createMessage(
       params.content ?? '',
       params.tts ? 1 : 0,
       params.flags ?? 0,
-      params.messageReference?.message_id ?? null
+      params.messageReference?.message_id ?? null,
+      JSON.stringify(params.components ?? [])
     )
 
     const attachments = params.attachments ?? []
@@ -567,7 +587,12 @@ export function createMessage(
 export function updateMessage(
   db: Database,
   messageId: string,
-  payload: { content?: string; embeds?: unknown[] | null; flags?: number },
+  payload: {
+    content?: string
+    embeds?: unknown[] | null
+    flags?: number
+    components?: unknown[] | null
+  },
   baseUrl: string
 ): MessageObject | null {
   const row = db
@@ -590,6 +615,13 @@ export function updateMessage(
         'INSERT INTO embeds (message_id, data, position) VALUES (?, ?, ?)'
       ).run(messageId, JSON.stringify(element), i)
     }
+  }
+
+  // null is equivalent to an empty array (remove all components)
+  if (payload.components !== undefined) {
+    db.prepare(
+      "UPDATE messages SET components = ?, edited_at = datetime('now') WHERE id = ?"
+    ).run(JSON.stringify(payload.components ?? []), messageId)
   }
 
   if (payload.flags !== undefined) {

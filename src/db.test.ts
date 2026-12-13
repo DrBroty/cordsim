@@ -1165,3 +1165,41 @@ describe('interactions schema migration', () => {
     }
   })
 })
+
+describe('messages schema migration', () => {
+  it('adds messages.components to a database created without it', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'cordsim-messages-'))
+    const dbPath = path.join(dir, 'legacy.db')
+    try {
+      const legacy = new BetterSqlite3(dbPath)
+      legacy.exec(`
+        CREATE TABLE messages (
+          id TEXT PRIMARY KEY,
+          channel_id TEXT NOT NULL,
+          author_id TEXT NOT NULL,
+          author_token TEXT,
+          content TEXT NOT NULL DEFAULT '',
+          tts INTEGER NOT NULL DEFAULT 0,
+          mention_everyone INTEGER NOT NULL DEFAULT 0,
+          pinned INTEGER NOT NULL DEFAULT 0,
+          type INTEGER NOT NULL DEFAULT 0,
+          flags INTEGER NOT NULL DEFAULT 0,
+          referenced_message_id TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          edited_at TEXT
+        );
+        INSERT INTO messages (id, channel_id, author_id) VALUES ('1', '2', '3');
+      `)
+      legacy.close()
+
+      const db = initializeDatabase(dbPath)
+      const row = db
+        .prepare('SELECT components FROM messages WHERE id = ?')
+        .get('1') as { components: string }
+      expect(row.components).toBe('[]')
+      db.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

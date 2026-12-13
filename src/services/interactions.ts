@@ -210,6 +210,7 @@ export interface InteractionCallbackPayload {
     embeds?: unknown[]
     tts?: boolean
     flags?: number
+    components?: unknown[]
   }
 }
 
@@ -283,6 +284,7 @@ export function handleInteractionCallback(
         tts: payload.data?.tts,
         embeds: payload.data?.embeds,
         flags: payload.data?.flags,
+        components: payload.data?.components,
       },
       baseUrl
     )
@@ -299,6 +301,7 @@ export function handleInteractionCallback(
         content: payload.data?.content,
         embeds: payload.data?.embeds,
         flags: payload.data?.flags,
+        components: payload.data?.components,
       },
       baseUrl
     )
