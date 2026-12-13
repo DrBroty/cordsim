@@ -3450,13 +3450,32 @@ function mutationEffectFor(
       )
     }
     case 'post /interactions/{interaction_id}/{interaction_token}/callback 204': {
-      return rowEffect(
-        f,
-        'target interaction to be marked responded without a response message',
-        `SELECT responded, initial_response_message_id FROM interactions
-         WHERE id = ? AND token = ?`,
-        [f.interactionId, f.interactionToken],
-        { responded: 1, initial_response_message_id: null }
+      // The request defers (type 5): Discord's "thinking..." placeholder is
+      // the initial response, carrying the LOADING flag (1 << 7)
+      return predicateEffect(
+        'target interaction to be responded with a loading placeholder message',
+        () =>
+          readRow(
+            db,
+            `SELECT i.responded, i.initial_response_message_id, m.flags
+             FROM interactions i LEFT JOIN messages m
+               ON m.id = i.initial_response_message_id
+             WHERE i.id = ? AND i.token = ?`,
+            [f.interactionId, f.interactionToken]
+          ),
+        (after) => {
+          const row = after as {
+            responded?: unknown
+            initial_response_message_id?: unknown
+            flags?: unknown
+          }
+          return (
+            row.responded === 1 &&
+            typeof row.initial_response_message_id === 'string' &&
+            typeof row.flags === 'number' &&
+            (row.flags & 128) === 128
+          )
+        }
       )
     }
     case 'post /channels/{channel_id}/threads 201': {

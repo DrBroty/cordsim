@@ -19,6 +19,11 @@ import {
 } from './messages'
 import { getInteractionEndpoint } from './interaction-endpoints'
 
+/** Message flag EPHEMERAL (1 << 6) */
+const MESSAGE_FLAG_EPHEMERAL = 1 << 6
+/** Message flag LOADING (1 << 7): the deferred "thinking..." placeholder */
+export const MESSAGE_FLAG_LOADING = 1 << 7
+
 /** Interaction object for API responses and Gateway dispatch */
 export interface InteractionObject {
   id: string
@@ -239,10 +244,11 @@ export type InteractionCallbackResult =
  * Handles POST /interactions/:id/:token/callback. Type 4 (CHANNEL_MESSAGE_
  * WITH_SOURCE) creates a message in the interaction's channel and records
  * it as the initial response; type 7 (UPDATE_MESSAGE) edits the source
- * message of a component interaction; types 5/6/9 (deferred/component-ack/
- * modal) and type 7 without a source message only mark the interaction as
- * responded, matching this mock's documented
- * simplification (no placeholder "thinking..." message is modeled).
+ * message of a component interaction; type 5 (DEFERRED_CHANNEL_MESSAGE_WITH_
+ * SOURCE) creates a loading placeholder message like Discord's "thinking...";
+ * types 6/7 make the source message the initial response, so
+ * `.../messages/@original` resolves to it. Type 9 (modal) and types 5-7
+ * without a channel or source message only mark the interaction as responded.
  * @param db - Database
  * @param interactionId - `:interactionId` route param
  * @param token - `:interactionToken` route param
@@ -305,11 +311,39 @@ export function handleInteractionCallback(
       },
       baseUrl
     )
-    db.prepare('UPDATE interactions SET responded = 1 WHERE id = ?').run(row.id)
+    db.prepare(
+      'UPDATE interactions SET responded = 1, initial_response_message_id = ? WHERE id = ?'
+    ).run(row.message_id, row.id)
     if (message) {
       interaction.response_message_id = message.id
       resource = { type: 7, message }
     }
+  } else if (payload.type === 5 && row.channel_id) {
+    // Discord shows a "thinking..." message right away; @original edits it
+    const messageId = generateSnowflake()
+    const message = createMessage(
+      db,
+      {
+        messageId,
+        channelId: row.channel_id,
+        authorId: row.application_id,
+        authorToken: 'interaction',
+        flags:
+          ((payload.data?.flags ?? 0) & MESSAGE_FLAG_EPHEMERAL) |
+          MESSAGE_FLAG_LOADING,
+      },
+      baseUrl
+    )
+    db.prepare(
+      'UPDATE interactions SET responded = 1, initial_response_message_id = ? WHERE id = ?'
+    ).run(messageId, row.id)
+    interaction.response_message_id = messageId
+    resource = { type: 5, message }
+  } else if (payload.type === 6 && row.message_id) {
+    // Deferred update: @original is the message the component belongs to
+    db.prepare(
+      'UPDATE interactions SET responded = 1, initial_response_message_id = ? WHERE id = ?'
+    ).run(row.message_id, row.id)
   } else {
     db.prepare('UPDATE interactions SET responded = 1 WHERE id = ?').run(row.id)
   }
