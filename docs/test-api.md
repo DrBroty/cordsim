@@ -253,7 +253,10 @@ curl -X POST http://localhost:3000/_test/interactions \
 | `user_id`        | —        | Invoking user ID (auto-generated if omitted)                       |
 
 **Response**: `201` with the created interaction object (matches the
-Discord `Interaction` shape). `400` for a missing `command_name` (types 2, 4)
+Discord `Interaction` shape, including `member.permissions` and
+`app_permissions` computed for the channel with its overwrites, `locale`
+(`en-US`), `guild_locale`, `entitlements`, `authorizing_integration_owners`
+and `context`). `400` for a missing `command_name` (types 2, 4)
 or `custom_id` (types 3, 5) or an unknown type. `404`
 (`{"message": "404: Not Found", "code": 0}`) when `command_name` does not
 match any registered command in scope, or `message_id` does not exist.
