@@ -81,6 +81,24 @@ function migrateInteractionsColumns(db: Database): void {
 }
 
 /**
+ * Adds `messages.components` (JSON array of message components) to an
+ * existing table when missing.
+ * @param db - Database instance
+ */
+function migrateMessagesColumns(db: Database): void {
+  const existing = new Set(
+    (db.prepare('PRAGMA table_info(messages)').all() as { name: string }[]).map(
+      (col) => col.name
+    )
+  )
+  if (!existing.has('components')) {
+    db.exec(
+      "ALTER TABLE messages ADD COLUMN components TEXT NOT NULL DEFAULT '[]'"
+    )
+  }
+}
+
+/**
  * Initializes the database and creates tables.
  * @param dbPath - SQLite file path (":memory:" for an in-memory DB)
  * @returns Initialized Database instance
@@ -283,6 +301,7 @@ export function initializeDatabase(dbPath: string): Database {
       type                  INTEGER NOT NULL DEFAULT 0,
       flags                 INTEGER NOT NULL DEFAULT 0,
       referenced_message_id TEXT,
+      components            TEXT NOT NULL DEFAULT '[]',
       created_at            TEXT NOT NULL DEFAULT (datetime('now')),
       edited_at             TEXT
     );
@@ -831,6 +850,7 @@ export function initializeDatabase(dbPath: string): Database {
   migrateChannelsThreadColumns(db)
   migrateChannelsFeatureColumns(db)
   migrateInteractionsColumns(db)
+  migrateMessagesColumns(db)
 
   return db
 }

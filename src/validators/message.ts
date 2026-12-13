@@ -141,7 +141,9 @@ export function isEmptyMessage(
 ): boolean {
   const hasContent = payload.content && payload.content.length > 0
   const hasEmbeds = Array.isArray(payload.embeds) && payload.embeds.length > 0
-  return !hasContent && !hasEmbeds && !hasAttachments
+  const hasComponents =
+    Array.isArray(payload.components) && payload.components.length > 0
+  return !hasContent && !hasEmbeds && !hasComponents && !hasAttachments
 }
 
 /** Poll answer payload (a single option in a poll) */

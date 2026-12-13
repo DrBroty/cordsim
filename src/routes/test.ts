@@ -31,6 +31,27 @@ import {
   verifyInteractionEndpoint,
 } from '../services/interaction-delivery'
 import { isEd25519SeedHex } from '../lib/ed25519'
+import {
+  simulateMemberJoin,
+  simulateMemberLeave,
+  simulateReactionAdd,
+  simulateReactionRemove,
+  type TestMemberJoinRequest,
+} from '../services/test-simulation'
+
+/**
+ * Decodes a percent-encoded path segment, keeping it as-is when it is not
+ * valid percent-encoding.
+ * @param value - Path segment
+ * @returns Decoded value
+ */
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
 
 /**
  * Creates the test control API routes.
@@ -305,6 +326,71 @@ export function createTestRoutes(
     return result === 'UNKNOWN_MESSAGE' || result === 'UNKNOWN_ANSWER'
       ? c.json({ message: '404: Not Found', code: 0 }, 404)
       : c.body(null, 204)
+  })
+
+  // POST /_test/guilds/:guildId/members — A user joins the guild
+  // (GUILD_MEMBER_ADD)
+  app.post('/_test/guilds/:guildId/members', async (c) => {
+    const body = await c.req.json<TestMemberJoinRequest>()
+    const result = simulateMemberJoin(db, c.req.param('guildId'), body)
+    if (result.ok) return c.json(result.member, 201)
+    if (result.reason === 'invalid_request') {
+      return c.json({ message: '400: Bad Request', code: 0 }, 400)
+    }
+    if (result.reason === 'already_member') {
+      return c.json({ message: '409: Conflict', code: 0 }, 409)
+    }
+    return c.json(
+      { message: '404: Not Found', code: 0, reason: result.reason },
+      404
+    )
+  })
+
+  // DELETE /_test/guilds/:guildId/members/:userId — A member leaves the
+  // guild (GUILD_MEMBER_REMOVE)
+  app.delete('/_test/guilds/:guildId/members/:userId', (c) => {
+    const { guildId, userId } = c.req.param()
+    return simulateMemberLeave(db, guildId, userId)
+      ? c.body(null, 204)
+      : c.json({ message: '404: Not Found', code: 0 }, 404)
+  })
+
+  // PUT/DELETE /_test/channels/:channelId/messages/:messageId/reactions/
+  // :emoji/:userId — A user adds or removes a reaction
+  // (MESSAGE_REACTION_ADD / MESSAGE_REACTION_REMOVE)
+  const reactionPath =
+    '/_test/channels/:channelId/messages/:messageId/reactions/:emoji/:userId'
+  app.put(reactionPath, (c) => {
+    const { channelId, messageId, emoji, userId } = c.req.param()
+    const result = simulateReactionAdd(
+      db,
+      channelId,
+      messageId,
+      userId,
+      safeDecode(emoji)
+    )
+    return result.ok
+      ? c.body(null, 204)
+      : c.json(
+          { message: '404: Not Found', code: 0, reason: result.reason },
+          404
+        )
+  })
+  app.delete(reactionPath, (c) => {
+    const { channelId, messageId, emoji, userId } = c.req.param()
+    const result = simulateReactionRemove(
+      db,
+      channelId,
+      messageId,
+      userId,
+      safeDecode(emoji)
+    )
+    return result.ok
+      ? c.body(null, 204)
+      : c.json(
+          { message: '404: Not Found', code: 0, reason: result.reason },
+          404
+        )
   })
 
   return app
