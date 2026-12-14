@@ -10,6 +10,10 @@ import type { Database } from '../db'
 import { generateSnowflake } from '../snowflake'
 import { gatewayBus } from '../gateway/bus'
 import { getGuildMember } from './guild-members'
+import {
+  getChannelMemberPermissions,
+  getGuildMemberPermissions,
+} from './permissions'
 import { getUser } from './users'
 import {
   createMessage,
@@ -18,6 +22,11 @@ import {
   type MessageObject,
 } from './messages'
 import { getInteractionEndpoint } from './interaction-endpoints'
+
+/** Message flag EPHEMERAL (1 << 6) */
+const MESSAGE_FLAG_EPHEMERAL = 1 << 6
+/** Message flag LOADING (1 << 7): the deferred "thinking..." placeholder */
+export const MESSAGE_FLAG_LOADING = 1 << 7
 
 /** Interaction object for API responses and Gateway dispatch */
 export interface InteractionObject {
@@ -33,6 +42,18 @@ export interface InteractionObject {
   message?: MessageObject
   token: string
   version: number
+  /** Permissions of the bot in the channel (guild interactions) */
+  app_permissions?: string
+  /** Locale of the invoking user */
+  locale: string
+  /** Preferred locale of the guild (guild interactions) */
+  guild_locale?: string
+  /** Entitlements of the user and guild (always empty in the mock) */
+  entitlements: unknown[]
+  /** Installation contexts that authorized the interaction */
+  authorizing_integration_owners: Record<string, string>
+  /** 0 = guild, 1 = bot DM */
+  context: number
 }
 
 /** Interaction record type retrieved from the DB */
@@ -89,6 +110,24 @@ function toInteractionObject(
   const member = row.guild_id
     ? getGuildMember(db, row.guild_id, row.user_id)
     : null
+  const guildId = row.guild_id
+  // Discord sends the member's and the bot's permissions in the channel
+  const permissionsOf = (userId: string): string | undefined => {
+    if (!guildId) return undefined
+    const bits = row.channel_id
+      ? getChannelMemberPermissions(db, guildId, row.channel_id, userId)
+      : getGuildMemberPermissions(db, guildId, userId)
+    return bits === null ? undefined : bits.toString()
+  }
+  const memberPermissions = permissionsOf(row.user_id)
+  const appPermissions = permissionsOf(row.application_id)
+  const guildLocale = guildId
+    ? (
+        db
+          .prepare('SELECT preferred_locale FROM guilds WHERE id = ?')
+          .get(guildId) as { preferred_locale: string } | undefined
+      )?.preferred_locale
+    : undefined
   const user = row.guild_id ? null : getUser(db, row.user_id)
   const message =
     baseUrl && row.message_id ? getMessage(db, row.message_id, baseUrl) : null
@@ -102,9 +141,24 @@ function toInteractionObject(
     ...(data && { data }),
     ...(row.channel_id && { channel_id: row.channel_id }),
     ...(row.guild_id && { guild_id: row.guild_id }),
-    ...(member && { member: member as unknown as Record<string, unknown> }),
+    ...(member && {
+      member: {
+        ...(member as unknown as Record<string, unknown>),
+        ...(memberPermissions !== undefined && {
+          permissions: memberPermissions,
+        }),
+      },
+    }),
     ...(user && { user: user as unknown as Record<string, unknown> }),
     ...(message && { message }),
+    ...(appPermissions !== undefined && { app_permissions: appPermissions }),
+    locale: 'en-US',
+    ...(guildLocale && { guild_locale: guildLocale }),
+    entitlements: [],
+    authorizing_integration_owners: guildId
+      ? { '0': guildId }
+      : { '1': row.user_id },
+    context: guildId ? 0 : 1,
   }
 
   return result
@@ -210,6 +264,7 @@ export interface InteractionCallbackPayload {
     embeds?: unknown[]
     tts?: boolean
     flags?: number
+    components?: unknown[]
   }
 }
 
@@ -238,10 +293,11 @@ export type InteractionCallbackResult =
  * Handles POST /interactions/:id/:token/callback. Type 4 (CHANNEL_MESSAGE_
  * WITH_SOURCE) creates a message in the interaction's channel and records
  * it as the initial response; type 7 (UPDATE_MESSAGE) edits the source
- * message of a component interaction; types 5/6/9 (deferred/component-ack/
- * modal) and type 7 without a source message only mark the interaction as
- * responded, matching this mock's documented
- * simplification (no placeholder "thinking..." message is modeled).
+ * message of a component interaction; type 5 (DEFERRED_CHANNEL_MESSAGE_WITH_
+ * SOURCE) creates a loading placeholder message like Discord's "thinking...";
+ * types 6/7 make the source message the initial response, so
+ * `.../messages/@original` resolves to it. Type 9 (modal) and types 5-7
+ * without a channel or source message only mark the interaction as responded.
  * @param db - Database
  * @param interactionId - `:interactionId` route param
  * @param token - `:interactionToken` route param
@@ -283,6 +339,7 @@ export function handleInteractionCallback(
         tts: payload.data?.tts,
         embeds: payload.data?.embeds,
         flags: payload.data?.flags,
+        components: payload.data?.components,
       },
       baseUrl
     )
@@ -299,14 +356,43 @@ export function handleInteractionCallback(
         content: payload.data?.content,
         embeds: payload.data?.embeds,
         flags: payload.data?.flags,
+        components: payload.data?.components,
       },
       baseUrl
     )
-    db.prepare('UPDATE interactions SET responded = 1 WHERE id = ?').run(row.id)
+    db.prepare(
+      'UPDATE interactions SET responded = 1, initial_response_message_id = ? WHERE id = ?'
+    ).run(row.message_id, row.id)
     if (message) {
       interaction.response_message_id = message.id
       resource = { type: 7, message }
     }
+  } else if (payload.type === 5 && row.channel_id) {
+    // Discord shows a "thinking..." message right away; @original edits it
+    const messageId = generateSnowflake()
+    const message = createMessage(
+      db,
+      {
+        messageId,
+        channelId: row.channel_id,
+        authorId: row.application_id,
+        authorToken: 'interaction',
+        flags:
+          ((payload.data?.flags ?? 0) & MESSAGE_FLAG_EPHEMERAL) |
+          MESSAGE_FLAG_LOADING,
+      },
+      baseUrl
+    )
+    db.prepare(
+      'UPDATE interactions SET responded = 1, initial_response_message_id = ? WHERE id = ?'
+    ).run(messageId, row.id)
+    interaction.response_message_id = messageId
+    resource = { type: 5, message }
+  } else if (payload.type === 6 && row.message_id) {
+    // Deferred update: @original is the message the component belongs to
+    db.prepare(
+      'UPDATE interactions SET responded = 1, initial_response_message_id = ? WHERE id = ?'
+    ).run(row.message_id, row.id)
   } else {
     db.prepare('UPDATE interactions SET responded = 1 WHERE id = ?').run(row.id)
   }

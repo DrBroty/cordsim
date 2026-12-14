@@ -12,7 +12,8 @@ differently from real Discord, please open an issue or a pull request.
 ## Features
 
 - **Discord API v10 compatible** — Covers channels, Guilds, messages, Webhooks, and OAuth2
-- **Stateful consistency** — Messages created via POST can be retrieved via GET
+- **Stateful consistency** — Messages created via POST can be retrieved via GET, including their components (buttons, select menus, Components V2)
+- **User simulation** — Let test users join or leave a guild and react to messages via `/_test/*`; your bot receives the matching Gateway events
 - **Test control API** — Set up and reset test environments via `/_test/*`
 - **Rate Limit headers** — Discord-compatible headers attached to responses (dummy values)
 - **Snowflake IDs** — Automatically generates Discord-compatible IDs

@@ -253,7 +253,10 @@ curl -X POST http://localhost:3000/_test/interactions \
 | `user_id`        | —        | Invoking user ID (auto-generated if omitted)                       |
 
 **Response**: `201` with the created interaction object (matches the
-Discord `Interaction` shape). `400` for a missing `command_name` (types 2, 4)
+Discord `Interaction` shape, including `member.permissions` and
+`app_permissions` computed for the channel with its overwrites, `locale`
+(`en-US`), `guild_locale`, `entitlements`, `authorizing_integration_owners`
+and `context`). `400` for a missing `command_name` (types 2, 4)
 or `custom_id` (types 3, 5) or an unknown type. `404`
 (`{"message": "404: Not Found", "code": 0}`) when `command_name` does not
 match any registered command in scope, or `message_id` does not exist.
@@ -279,6 +282,15 @@ With HTTP delivery, `502` when the bot did not give a valid answer:
 
 An empty 2xx body is accepted: the bot may answer through
 `POST /interactions/:id/:token/callback` instead.
+
+How the initial response maps to `GET|PATCH|DELETE
+/webhooks/:application_id/:token/messages/@original`, as on Discord:
+
+| Callback type | `@original` is |
+| ------------- | -------------- |
+| `4` message   | the new message |
+| `5` deferred  | a placeholder message with the `LOADING` flag (`1 << 7`, plus `EPHEMERAL` if requested); the first `PATCH @original` fills it in and clears `LOADING` |
+| `6` deferred update, `7` update message | the component's source message |
 
 ---
 
@@ -311,6 +323,49 @@ is kept). `404` for an unknown application.
 `DELETE` removes it (`204`), so interactions go back to the Gateway.
 Deleting the bot via `DELETE /_test/setup/:token` removes it too;
 `POST /_test/reset` keeps it.
+
+---
+
+## `POST /_test/guilds/:guildId/members` — A user joins a guild
+
+Adds an existing user (for example one created via `POST /_test/users`) to a
+guild and dispatches `GUILD_MEMBER_ADD`, as if the user had joined.
+
+```bash
+curl -X POST http://localhost:3000/_test/guilds/222222222222222222/members \
+  -H "Content-Type: application/json" \
+  -d '{"user_id": "555555555555555555", "roles": [], "nick": null}'
+```
+
+| Field       | Required | Description                                               |
+| ----------- | -------- | --------------------------------------------------------- |
+| `user_id`   | ✅       | ID of an existing user                                    |
+| `nick`      | —        | Nickname (`null` or omitted: none)                        |
+| `roles`     | —        | Role IDs of this guild (the `@everyone` ID is ignored)    |
+| `joined_at` | —        | ISO 8601 join time (default: now)                         |
+
+**Response**: `201` with the guild member object. `400` for invalid fields,
+`404` with `reason` (`unknown_guild`, `unknown_user`, `unknown_role`), `409`
+when the user is already a member.
+
+`DELETE /_test/guilds/:guildId/members/:userId` makes the member leave
+(`GUILD_MEMBER_REMOVE`): `204`, or `404` when the user is not a member.
+
+---
+
+## `PUT /_test/channels/:channelId/messages/:messageId/reactions/:emoji/:userId` — A user reacts
+
+Adds a reaction as the given (non-bot) user and dispatches
+`MESSAGE_REACTION_ADD`. `:emoji` is a URL-encoded Unicode emoji or
+`name:id` for a custom emoji. `DELETE` on the same path removes it again
+(`MESSAGE_REACTION_REMOVE`).
+
+```bash
+curl -X PUT "http://localhost:3000/_test/channels/333333333333333333/messages/444444444444444444/reactions/%F0%9F%91%8D/555555555555555555"
+```
+
+**Response**: `204`. `404` with `reason` (`unknown_message`, `unknown_user`,
+or for `DELETE` `not_found` when the user has not reacted with that emoji).
 
 ---
 

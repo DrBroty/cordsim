@@ -230,6 +230,7 @@ export function createChannelMessageRoutes(
           messageReference: payload.message_reference as
             { message_id?: string } | undefined,
           flags: payload.flags as number | undefined,
+          components: payload.components as unknown[] | null | undefined,
           poll: hasPoll
             ? toPollCreateParams(payload.poll as PollCreatePayloadField)
             : undefined,
@@ -281,7 +282,7 @@ export function createChannelMessageRoutes(
 
     const payload = (await parseJsonBody(c)) as Pick<
       MessageCreatePayload,
-      'content' | 'embeds'
+      'content' | 'embeds' | 'components'
     > & { content?: string | null }
 
     const errors = validateMessageCreate(payload)

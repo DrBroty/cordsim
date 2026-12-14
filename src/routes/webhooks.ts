@@ -24,7 +24,10 @@ import {
   createMessage,
 } from '../services/messages'
 import { getChannel } from '../services/channels'
-import { getInteractionFollowupTarget } from '../services/interactions'
+import {
+  getInteractionFollowupTarget,
+  MESSAGE_FLAG_LOADING,
+} from '../services/interactions'
 import {
   validateWebhookExecute,
   validateWebhookUpdate,
@@ -67,6 +70,8 @@ function createFollowupOrWebhookMessage(
           username: payload.username as string | undefined,
           tts: payload.tts as boolean | undefined,
           embeds: payload.embeds as unknown[] | undefined,
+          components: payload.components as unknown[] | null | undefined,
+          flags: payload.flags as number | undefined,
         },
         baseUrl
       )
@@ -80,6 +85,8 @@ function createFollowupOrWebhookMessage(
           content: payload.content as string | undefined,
           tts: payload.tts as boolean | undefined,
           embeds: payload.embeds as unknown[] | undefined,
+          components: payload.components as unknown[] | null | undefined,
+          flags: payload.flags as number | undefined,
         },
         baseUrl
       )
@@ -480,8 +487,19 @@ export function createWebhookRoutes(db: Database, baseUrl: string): Hono {
     const payload = await c.req.json<{
       content?: string
       embeds?: unknown[]
+      components?: unknown[] | null
     }>()
-    const updated = updateMessage(db, messageId, payload, baseUrl)
+    const edited = updateMessage(db, messageId, payload, baseUrl)
+    // Editing the deferred placeholder ends the "thinking..." state
+    const updated =
+      edited && (edited.flags & MESSAGE_FLAG_LOADING) !== 0
+        ? updateMessage(
+            db,
+            messageId,
+            { flags: edited.flags & ~MESSAGE_FLAG_LOADING },
+            baseUrl
+          )
+        : edited
     if (!updated) {
       const err = discordError(
         DiscordErrorCode.UNKNOWN_MESSAGE,
@@ -560,6 +578,7 @@ export function createWebhookRoutes(db: Database, baseUrl: string): Hono {
     const payload = await c.req.json<{
       content?: string
       embeds?: unknown[]
+      components?: unknown[] | null
     }>()
 
     const updated = updateMessage(db, messageId, payload, baseUrl)
