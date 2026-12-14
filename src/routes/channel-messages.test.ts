@@ -363,6 +363,30 @@ describe('Channel Messages API', () => {
       expect(body.content).toBe('after')
     })
 
+    it('clears the content when it is edited to null', async () => {
+      const botUserId = (
+        db.prepare('SELECT user_id FROM bots WHERE token = ?').get(token) as {
+          user_id: string
+        }
+      ).user_id
+      const messageId = seedMessage(db, channelId, botUserId, token, 'before')
+
+      const res = await app.request(
+        `/channels/${channelId}/messages/${messageId}`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: token,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ content: null, embeds: [] }),
+        }
+      )
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as { content: string }
+      expect(body.content).toBe('')
+    })
+
     it('returns 404 when editing a non-existent message', async () => {
       const res = await app.request(
         `/channels/${channelId}/messages/999999999999999999`,

@@ -575,10 +575,12 @@ export function updateMessage(
     .get(messageId) as MessageRow | undefined
   if (!row) return null
 
+  // null clears the content (real Discord accepts it, e.g. when a client turns an
+  // embed message into a Components V2 one); undefined means "no change"
   if (payload.content !== undefined) {
     db.prepare(
       "UPDATE messages SET content = ?, edited_at = datetime('now') WHERE id = ?"
-    ).run(payload.content, messageId)
+    ).run(payload.content ?? '', messageId)
   }
 
   // null is equivalent to an empty array (delete all embeds). undefined means "no change" and is ignored

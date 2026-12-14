@@ -282,7 +282,7 @@ export function createChannelMessageRoutes(
     const payload = (await parseJsonBody(c)) as Pick<
       MessageCreatePayload,
       'content' | 'embeds'
-    >
+    > & { content?: string | null }
 
     const errors = validateMessageCreate(payload)
     if (Object.keys(errors).length > 0) {
