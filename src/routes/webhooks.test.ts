@@ -196,6 +196,88 @@ describe('Webhooks API (with token)', () => {
       )
       expect(res.status).toBe(404)
     })
+
+    it('executes with a poll and returns it on the message', async () => {
+      const res = await app.request(
+        `/webhooks/${WEBHOOK_ID}/${WEBHOOK_TOKEN}?wait=true`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            content: 'Poll of the day',
+            username: 'Persona',
+            poll: {
+              question: { text: 'Pizza or pasta?' },
+              answers: [
+                { poll_media: { text: 'Pizza' } },
+                { poll_media: { text: 'Pasta' } },
+              ],
+              duration: 24,
+              allow_multiselect: false,
+            },
+          }),
+        }
+      )
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        webhook_id: string
+        author: { username: string }
+        poll?: {
+          question: { text: string }
+          answers: { answer_id: number; poll_media: { text: string } }[]
+          allow_multiselect: boolean
+        }
+      }
+      expect(body.webhook_id).toBe(WEBHOOK_ID)
+      expect(body.author.username).toBe('Persona')
+      expect(body.poll?.question.text).toBe('Pizza or pasta?')
+      expect(body.poll?.answers.map((a) => a.poll_media.text)).toEqual([
+        'Pizza',
+        'Pasta',
+      ])
+      expect(body.poll?.allow_multiselect).toBe(false)
+    })
+
+    it('accepts a poll without content (not treated as empty)', async () => {
+      const res = await app.request(
+        `/webhooks/${WEBHOOK_ID}/${WEBHOOK_TOKEN}?wait=true`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            poll: {
+              question: { text: 'Yes?' },
+              answers: [
+                { poll_media: { text: 'Yes' } },
+                { poll_media: { text: 'No' } },
+              ],
+            },
+          }),
+        }
+      )
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        poll?: { question: { text: string } }
+      }
+      expect(body.poll?.question.text).toBe('Yes?')
+    })
+
+    it('rejects an invalid poll with 400', async () => {
+      const res = await app.request(
+        `/webhooks/${WEBHOOK_ID}/${WEBHOOK_TOKEN}?wait=true`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            content: 'x',
+            poll: { question: { text: 'No answers?' }, answers: [] },
+          }),
+        }
+      )
+      expect(res.status).toBe(400)
+      const body = (await res.json()) as { code: number }
+      expect(body.code).toBe(50_035)
+    })
   })
 
   describe('webhook message GET/PATCH/DELETE', () => {

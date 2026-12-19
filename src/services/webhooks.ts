@@ -7,6 +7,7 @@
 import type { Database } from '../db'
 import type { MessageObject } from './messages'
 import { createMessage } from './messages'
+import type { PollCreateParams } from './polls'
 // Used for compile-time type drift detection.
 import type { APIWebhook } from 'discord-api-types/v10'
 
@@ -252,6 +253,8 @@ export interface WebhookExecuteParams {
   /** Message components (null is treated as an empty array) */
   components?: unknown[] | null
   flags?: number
+  /** Poll attached to the message (webhooks may send polls, like bots) */
+  poll?: PollCreateParams
 }
 
 /**
@@ -297,6 +300,7 @@ export function executeWebhook(
       embeds: params.embeds,
       components: params.components,
       flags: params.flags,
+      poll: params.poll,
     },
     baseUrl
   )
