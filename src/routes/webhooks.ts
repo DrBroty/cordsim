@@ -32,9 +32,25 @@ import {
   validateWebhookExecute,
   validateWebhookUpdate,
 } from '../validators/webhook'
-import { isEmptyMessage } from '../validators/message'
+import {
+  isEmptyMessage,
+  validatePollCreate,
+  type PollCreatePayloadField,
+} from '../validators/message'
+import { toPollCreateParams } from '../lib/poll-params'
 import { parseGithubBody, parseSlackBody } from '../lib/route-helpers'
 
+/**
+ * Poll parameters of an execute payload, or undefined when it has no poll.
+ * The payload must already have passed `validatePollCreate`.
+ * @param payload - Parsed request body
+ * @returns Poll creation parameters or undefined
+ */
+function pollParams(payload: Record<string, unknown>) {
+  return payload.poll === undefined || payload.poll === null
+    ? undefined
+    : toPollCreateParams(payload.poll as PollCreatePayloadField)
+}
 /**
  * Creates either a webhook-authored message (real webhook) or an
  * interaction-followup message (pseudo-webhook), depending on which one
@@ -72,6 +88,7 @@ function createFollowupOrWebhookMessage(
           embeds: payload.embeds as unknown[] | undefined,
           components: payload.components as unknown[] | null | undefined,
           flags: payload.flags as number | undefined,
+          poll: pollParams(payload),
         },
         baseUrl
       )
@@ -87,6 +104,7 @@ function createFollowupOrWebhookMessage(
           embeds: payload.embeds as unknown[] | undefined,
           components: payload.components as unknown[] | null | undefined,
           flags: payload.flags as number | undefined,
+          poll: pollParams(payload),
         },
         baseUrl
       )
@@ -397,8 +415,9 @@ export function createWebhookRoutes(db: Database, baseUrl: string): Hono {
       payload = await c.req.json<Record<string, unknown>>()
     }
 
-    // Empty message check
-    if (isEmptyMessage(payload, hasAttachments)) {
+    // Empty message check (a poll alone is a valid message, as on Discord)
+    const hasPoll = payload.poll !== undefined && payload.poll !== null
+    if (!hasPoll && isEmptyMessage(payload, hasAttachments)) {
       const err = discordError(
         DiscordErrorCode.EMPTY_MESSAGE,
         'Cannot send an empty message',
@@ -409,6 +428,12 @@ export function createWebhookRoutes(db: Database, baseUrl: string): Hono {
 
     // Validation
     const errors = validateWebhookExecute(payload)
+    if (hasPoll) {
+      Object.assign(
+        errors,
+        validatePollCreate(payload.poll as PollCreatePayloadField)
+      )
+    }
     if (Object.keys(errors).length > 0) {
       return c.json(validationError(errors).body, 400)
     }

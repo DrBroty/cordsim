@@ -27,32 +27,13 @@ import {
   type MessageCreatePayload,
   type PollCreatePayloadField,
 } from '../validators/message'
-import type { PollCreateParams } from '../services/polls'
+import { toPollCreateParams } from '../lib/poll-params'
 import type { AppEnv, BotRecord } from '../middleware/auth'
 import {
   requireEntity,
   parseLimitQuery,
   parseJsonBody,
 } from '../lib/route-helpers'
-
-/**
- * Maps a validated poll create payload to the service's poll parameters.
- * @param pollField - Validated `poll` field of a message create payload
- * @returns Poll creation parameters
- */
-function toPollCreateParams(
-  pollField: PollCreatePayloadField
-): PollCreateParams {
-  return {
-    question: pollField.question.text,
-    answers: pollField.answers.map((a) => ({
-      text: a.poll_media.text,
-      emoji: a.poll_media.emoji ?? undefined,
-    })),
-    allowMultiselect: pollField.allow_multiselect,
-    durationHours: pollField.duration,
-  }
-}
 
 /**
  * Creates the channel messages API routes.
