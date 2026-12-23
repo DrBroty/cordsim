@@ -81,6 +81,28 @@ export function isBotInGuild(
 }
 
 /**
+ * Checks whether an authenticated request may use a guild: the guild belongs
+ * to its token, or the acting user is a member.
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param bot - The authenticated bot
+ * @returns true if the guild may be used
+ */
+export function hasGuildAccess(
+  db: Database,
+  guildId: string,
+  bot: { token: string; user_id: string } | undefined
+): boolean {
+  if (!bot) return false
+  const guild = db
+    .prepare('SELECT bot_token FROM guilds WHERE id = ?')
+    .get(guildId) as { bot_token: string } | undefined
+  return (
+    guild?.bot_token === bot.token || isBotInGuild(db, guildId, bot.user_id)
+  )
+}
+
+/**
  * Computes a user's guild-level permissions. A bot whose guild was seeded
  * without a member row for it holds every permission, like the owner.
  * @param db - Database

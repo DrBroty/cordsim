@@ -41,6 +41,8 @@ describe('guild audit log', () => {
   }
 
   it('lists the newest entries first and filters them', async () => {
+    await scenario.grant(aliceId, 'BanMembers')
+    scenario.db.exec('DELETE FROM audit_log_entries')
     await scenario.rest('PATCH', GUILD, { name: 'One' })
     await scenario.rest('PUT', `${GUILD}/bans/${bobId}`, undefined, {
       as: aliceId,
@@ -109,6 +111,7 @@ describe('guild audit log', () => {
   })
 
   it('counts repeated deletions of the same author in one entry', async () => {
+    await scenario.grant(bobId, 'ManageMessages')
     for (const content of ['one', 'two']) {
       const { body } = await scenario.rest(
         'POST',

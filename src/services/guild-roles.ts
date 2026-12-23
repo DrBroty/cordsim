@@ -65,6 +65,7 @@ interface RoleRow {
   permissions: string
   managed: number
   mentionable: number
+  bot_id: string | null
 }
 
 /** Role color fields (single/gradient) for API responses */
@@ -87,7 +88,8 @@ export interface RoleObject {
   permissions: string
   managed: boolean
   mentionable: boolean
-  tags: Record<string, never>
+  /** Names the bot of a managed bot role; empty for other roles */
+  tags: { bot_id?: string }
   flags: number
 }
 
@@ -113,7 +115,7 @@ function toRoleObject(row: RoleRow): RoleObject {
     permissions: row.permissions,
     managed: row.managed === 1,
     mentionable: row.mentionable === 1,
-    tags: {},
+    tags: row.bot_id === null ? {} : { bot_id: row.bot_id },
     flags: 0,
   }
 }
@@ -126,7 +128,7 @@ function toRoleObject(row: RoleRow): RoleObject {
  */
 export function getGuildRoles(db: Database, guildId: string): RoleObject[] {
   const rows = db
-    .prepare('SELECT * FROM roles WHERE guild_id = ? ORDER BY position')
+    .prepare('SELECT * FROM roles WHERE guild_id = ? ORDER BY position, id')
     .all(guildId) as RoleRow[]
   return rows.map((row) => toRoleObject(row))
 }
@@ -140,6 +142,8 @@ export interface RoleCreateParams {
   color?: number
   hoist?: boolean
   mentionable?: boolean
+  /** Bot the role is managed by; it cannot be assigned to other members */
+  botId?: string
 }
 
 /**
@@ -169,32 +173,32 @@ function normalizePermissions(value: string | number | undefined): string {
 }
 
 /**
- * Creates a role in a guild.
+ * Creates a role in a guild. New roles start at the bottom, right above
+ * @everyone, and get the permissions of @everyone by default.
  * @param db - Database
  * @param params - Role creation parameters
  * @returns Created role object
  */
 export function createRole(db: Database, params: RoleCreateParams): RoleObject {
-  const maxPosition = (
-    db
-      .prepare(
-        'SELECT COALESCE(MAX(position), 0) as maxPos FROM roles WHERE guild_id = ?'
-      )
-      .get(params.guildId) as { maxPos: number }
-  ).maxPos
+  const everyone = db
+    .prepare('SELECT permissions FROM roles WHERE id = ?')
+    .get(params.guildId) as { permissions: string } | undefined
 
   db.prepare(
-    `INSERT INTO roles (id, guild_id, name, color, hoist, position, permissions, managed, mentionable)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
+    `INSERT INTO roles
+       (id, guild_id, name, color, hoist, position, permissions, managed,
+        mentionable, bot_id)
+     VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`
   ).run(
     params.roleId,
     params.guildId,
     params.name ?? 'new role',
     params.color ?? 0,
     params.hoist ? 1 : 0,
-    maxPosition + 1,
-    normalizePermissions(params.permissions),
-    params.mentionable ? 1 : 0
+    normalizePermissions(params.permissions ?? everyone?.permissions),
+    params.botId === undefined ? 0 : 1,
+    params.mentionable ? 1 : 0,
+    params.botId ?? null
   )
 
   const row = db

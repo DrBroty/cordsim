@@ -5,10 +5,11 @@
  * records which events a connected client receives after a request.
  */
 
-import { GatewayIntentBits } from 'discord-api-types/v10'
+import { GatewayIntentBits, PermissionFlagsBits } from 'discord-api-types/v10'
 import WebSocket from 'ws'
 import type { Database } from './db'
 import { GatewayOp } from './gateway/opcodes'
+import type { PermissionName } from './permissions/context'
 import { createTestGatewayServer } from './test-helpers'
 
 /** IDs of everything a scenario starts with */
@@ -56,6 +57,8 @@ export async function statusOf(request: Promise<RestResult>): Promise<number> {
 export class RecordingClient {
   /** Close code, once the server closed the connection */
   readonly closed: Promise<number>
+  /** Opcodes of everything received so far */
+  readonly opcodes: number[] = []
   private received: ReceivedEvent[] = []
   private acknowledge: (() => void) | undefined
 
@@ -71,6 +74,7 @@ export class RecordingClient {
       const payload = JSON.parse(raw.toString()) as ReceivedEvent & {
         op: number
       }
+      this.opcodes.push(payload.op)
       if (payload.op === GatewayOp.HeartbeatAck) this.acknowledge?.()
       if (payload.op === GatewayOp.Dispatch) {
         this.received.push({ t: payload.t, d: payload.d })
@@ -140,6 +144,8 @@ export interface GatewayScenario {
     body?: unknown,
     options?: { as?: string; reason?: string; token?: string }
   ) => Promise<RestResult>
+  /** Gives a member a new role with the given permissions; returns its ID */
+  grant: (userId: string, ...permissions: PermissionName[]) => Promise<string>
   /** Adds a bot that holds only the given permissions in the guild */
   addBot: (token: string, id: string, permissions: bigint) => Promise<void>
   close: () => Promise<void>
@@ -226,6 +232,22 @@ export async function createGatewayScenario(): Promise<GatewayScenario> {
       return client
     },
     rest,
+    grant: async (userId, ...permissions) => {
+      const bits = permissions.reduce(
+        (all, name) => all | PermissionFlagsBits[name],
+        0n
+      )
+      const role = await rest('POST', `/guilds/${SCENARIO.guildId}/roles`, {
+        name: 'Granted',
+        permissions: bits.toString(),
+      })
+      const roleId = role.body.id as string
+      await rest(
+        'PUT',
+        `/guilds/${SCENARIO.guildId}/members/${userId}/roles/${roleId}`
+      )
+      return roleId
+    },
     addBot: async (token, id, permissions) => {
       await rest('POST', '/_test/setup', { token, user: { id, username: id } })
       const role = await rest('POST', `/guilds/${SCENARIO.guildId}/roles`, {

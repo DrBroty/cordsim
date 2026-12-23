@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import WebSocket from 'ws'
-import { GatewayIntentBits } from 'discord-api-types/v10'
+import { GatewayIntentBits, MessageType } from 'discord-api-types/v10'
 import { createRealServer } from './test-helpers'
 import type { RealServerContext } from './test-helpers'
 
@@ -1827,6 +1827,44 @@ async function changeReaction(
   await assertReactionState(context, state, operation.emoji)
 }
 
+/** Checks and models the system message that announces a new pin. */
+async function assertPinAnnouncement(
+  context: ScenarioContext,
+  pinned: MessageState
+): Promise<void> {
+  const event = await requireDispatch(context, 'MESSAGE_CREATE')
+  const message = requireRecord(
+    context,
+    event.d,
+    'MESSAGE_CREATE must contain a message object'
+  )
+  expectValue(
+    context,
+    'gateway',
+    'Pinning posts a CHANNEL_PINNED_MESSAGE system message',
+    MessageType.ChannelPinnedMessage,
+    message.type
+  )
+  expectValue(
+    context,
+    'gateway',
+    'The system message refers to the pinned message',
+    pinned.id,
+    getRecord(message.message_reference)?.message_id
+  )
+  const id = String(message.id)
+  const ref = `pin-announcement-${id}`
+  context.messages.set(ref, {
+    id,
+    channelRef: pinned.channelRef,
+    alive: true,
+    content: '',
+    pinned: false,
+    reactions: new Set(),
+  })
+  context.messageRefsByChannel.get(pinned.channelRef)?.add(ref)
+}
+
 /** Pins or unpins a message and checks its resulting state. */
 async function pinMessage(
   context: ScenarioContext,
@@ -1865,6 +1903,7 @@ async function pinMessage(
       eventData.pinned
     )
     await requireDispatch(context, 'CHANNEL_PINS_UPDATE')
+    if (pin) await assertPinAnnouncement(context, state)
   }
   state.pinned = pin
   await assertPinState(context, state)

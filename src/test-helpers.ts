@@ -16,6 +16,7 @@ import { initializeDatabase, closeDatabase } from './db'
 import type { Database } from './db'
 import { createAuthMiddleware, type AppEnv } from './middleware/auth'
 import { corsMiddleware } from './middleware/cors'
+import { createPermissionMiddleware } from './middleware/permissions'
 import { versionMiddleware } from './middleware/version'
 import { createChannelRoutes } from './routes/channels'
 import { createGuildRoutes } from './routes/guilds'
@@ -135,6 +136,7 @@ export function createFullTestApp(): FullTestContext {
   // Authentication middleware
   const authMiddleware = createAuthMiddleware(db, false)
   app.use('*', authMiddleware)
+  app.use('*', createPermissionMiddleware(db))
 
   // Discord API routes (mounted under all three prefixes)
   const routePrefixes = ['/api/v10', '/api', '']
@@ -313,8 +315,18 @@ export function createContractFixture(db: Database): ContractFixture {
     `INSERT INTO channels
        (id, guild_id, type, name, parent_id, owner_id, archived,
         auto_archive_duration, archive_timestamp)
-     VALUES (?, ?, 11, 'contract-thread', ?, ?, 1, 1440, datetime('now'))`
-  ).run(threadId, guildId, channelId, userId)
+     VALUES (?, ?, 11, 'contract-thread', ?, ?, 0, 1440, datetime('now')),
+            (?, ?, 11, 'archived-thread', ?, ?, 1, 1440, datetime('now'))`
+  ).run(
+    threadId,
+    guildId,
+    channelId,
+    userId,
+    generateSnowflake(),
+    guildId,
+    channelId,
+    userId
+  )
   db.prepare(
     'INSERT INTO thread_members (thread_id, user_id) VALUES (?, ?)'
   ).run(threadId, userId)
@@ -324,8 +336,8 @@ export function createContractFixture(db: Database): ContractFixture {
     `INSERT INTO channels
        (id, guild_id, type, name, parent_id, owner_id, archived,
         auto_archive_duration, archive_timestamp)
-     VALUES (?, ?, 11, 'joinable-thread', ?, ?, 1, 1440, datetime('now')),
-            (?, ?, 11, 'member-thread', ?, ?, 1, 1440, datetime('now'))`
+     VALUES (?, ?, 11, 'joinable-thread', ?, ?, 0, 1440, datetime('now')),
+            (?, ?, 11, 'member-thread', ?, ?, 0, 1440, datetime('now'))`
   ).run(
     joinableThreadId,
     guildId,

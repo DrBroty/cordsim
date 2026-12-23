@@ -10,6 +10,7 @@ import { GatewayIntentBits } from 'discord-api-types/v10'
 import type { GatewayReadyDispatchData } from 'discord-api-types/v10'
 import type { WSContext, WSEvents } from 'hono/ws'
 import type { Database } from '../db'
+import { RateLimiter, type RateLimit } from '../rate-limits/limiter'
 import { getGuildIdsOfBot } from '../services/guild-access'
 import { isGatewayCommand, parsePresence, runGatewayCommand } from './commands'
 import { isOnShard } from './deliver'
@@ -29,6 +30,21 @@ import { hasIntent } from './intents'
 const HEARTBEAT_INTERVAL_MS = 41_250
 /** Time (ms) to wait for a Heartbeat before closing the session */
 const HEARTBEAT_TIMEOUT_MS = HEARTBEAT_INTERVAL_MS * 2
+
+/** Events a client may send per connection */
+const EVENT_LIMIT: RateLimit = { limit: 120, windowMs: 60_000 }
+/** IDENTIFYs a bot may send, as announced by `max_concurrency` */
+const IDENTIFY_LIMIT: RateLimit = { limit: 1, windowMs: 5000 }
+
+/** Settings of the Gateway */
+interface GatewayOptions {
+  /** Base URL, used for `resume_gateway_url` */
+  baseUrl: string
+  /** When true, any token is accepted */
+  disableAuth: boolean
+  /** The server's rate limiter; without one, nothing is limited */
+  rateLimiter?: RateLimiter
+}
 
 /** Bot info resolved from an IDENTIFY token, used to build the READY user object */
 interface IdentifiedBot {
@@ -249,7 +265,7 @@ type _ReadyPayloadCompatGuard =
 /**
  * Handles IDENTIFY (op2) and sends READY (op0) on successful authentication.
  * @param db - Database
- * @param options - baseUrl and disableAuth
+ * @param options - Gateway settings including the rate limiter
  * @param sessionManager - Session manager
  * @param sessionIdByWs - Map of WSContext to sessionId
  * @param ws - The connected WebSocket context
@@ -257,7 +273,7 @@ type _ReadyPayloadCompatGuard =
  */
 function handleIdentify(
   db: Database,
-  options: { baseUrl: string; disableAuth: boolean },
+  options: Required<GatewayOptions>,
   sessionManager: SessionManager,
   sessionIdByWs: WeakMap<WSContext, string>,
   ws: WSContext,
@@ -276,6 +292,15 @@ function handleIdentify(
   const shard = data.shard ?? undefined
   if (shard !== undefined && !isValidShard(shard)) {
     ws.close(GatewayCloseCode.InvalidShard, 'Invalid shard')
+    return
+  }
+
+  const { rateLimiter } = options
+  if (
+    rateLimiter.enabled &&
+    !rateLimiter.take(bot.token, 'identify', IDENTIFY_LIMIT).isAllowed
+  ) {
+    ws.send(encodePayload({ op: GatewayOp.InvalidSession, d: false }))
     return
   }
 
@@ -451,17 +476,34 @@ function handleHeartbeat(
  * Builds the Gateway WebSocket handler.
  * @param db - Database (used for IDENTIFY token validation and MockBot
  * creation)
- * @param options - baseUrl and disableAuth
+ * @param settings - Gateway settings
  * @returns The WSEvents to pass to Hono's upgradeWebSocket, plus the
  * SessionManager used for Dispatch delivery
  */
 export function createGatewayWebSocketHandler(
   db: Database,
-  options: { baseUrl: string; disableAuth: boolean }
+  settings: GatewayOptions
 ): { upgrade: WSEvents; sessionManager: SessionManager } {
+  const options = { rateLimiter: new RateLimiter(), ...settings }
+  const { rateLimiter } = options
+  // Events per connection. Every connection has a limiter of its own, so it
+  // is gone along with the connection.
+  const eventLimiters = new WeakMap<WSContext, RateLimiter>()
   const sessionManager = new SessionManager()
   // Maps ws (WSContext) to sessionId; referenced from onClose/onMessage.
   const sessionIdByWs = new WeakMap<WSContext, string>()
+
+  /**
+   * Counts an event a client sent.
+   * @param ws - The connected WebSocket context
+   * @returns true if the client sends too many events
+   */
+  const isFlooding = (ws: WSContext): boolean => {
+    if (!rateLimiter.enabled) return false
+    const limiter = eventLimiters.get(ws) ?? new RateLimiter()
+    eventLimiters.set(ws, limiter)
+    return !limiter.take('connection', 'events', EVENT_LIMIT).isAllowed
+  }
 
   /**
    * Handles every opcode that is not part of the connection handshake.
@@ -479,7 +521,8 @@ export function createGatewayWebSocketHandler(
       ws.close(GatewayCloseCode.NotAuthenticated, 'Not authenticated')
       return
     }
-    runGatewayCommand({ db, manager: sessionManager, session }, op, data)
+    const context = { db, manager: sessionManager, session, rateLimiter }
+    runGatewayCommand(context, op, data)
   }
 
   const upgrade: WSEvents = {
@@ -496,6 +539,10 @@ export function createGatewayWebSocketHandler(
       // but Gateway clients are expected to always send JSON text frames,
       // so anything non-string is ignored as an invalid message.
       if (typeof event.data !== 'string') return
+      if (isFlooding(ws)) {
+        ws.close(GatewayCloseCode.RateLimited, 'Rate limited')
+        return
+      }
       const payload = decodePayload(event.data)
       if (!payload) {
         ws.close(GatewayCloseCode.DecodeError, 'Error while decoding payload')

@@ -15,7 +15,9 @@ differently from real Discord, please open an issue or a pull request.
 - **Stateful consistency** — Messages created via POST can be retrieved via GET, including their components (buttons, select menus, Components V2)
 - **User simulation** — Let test users join a guild, write, react, vote or enter a voice channel via `/_test/*`, or send any API request as a user (`X-Cordsim-User`); your bot receives the matching Gateway events
 - **Test control API** — Set up and reset test environments via `/_test/*`
-- **Rate Limit headers** — Discord-compatible headers attached to responses (dummy values)
+- **Permissions and role hierarchy** — Requests fail like on Discord when the bot (or the user it acts as) may not do them: `50001: Missing Access`, `50013: Missing Permissions`, a role that is too high, a timeout, an archived thread
+- **Rate limits** — Every response has Discord's rate limit headers. With `RATE_LIMIT=true`, too many requests are answered with `429`, per endpoint and globally, and the Gateway limits apply too
+- **Errors on demand** — `/_test/faults` answers the next requests with any error, e.g. an outage or a long rate limit
 - **Snowflake IDs** — Automatically generates Discord-compatible IDs
 - **File attachments** — Supports file uploads via multipart/form-data
 - **Gateway (WebSocket)** — Identify / Heartbeat / Resume, sharding and every client command. Dispatch events cover everything a request changes, including bans, voice states, audit log entries, AutoMod, threads, scheduled events and stages, and reach a bot only with the intents and permissions Discord requires
@@ -223,6 +225,8 @@ curl -X POST http://localhost:3000/_test/interactions \
 | `BASE_URL`     | `http://localhost:3000` | Used for attachment URL generation and OAuth2 redirects |
 | `LOG_LEVEL`    | `info`                  | Log level (`debug` / `info` / `warn` / `error`)         |
 | `DISABLE_AUTH` | `false`                 | Set to `true` to accept any token                       |
+| `ENFORCE_PERMISSIONS` | `true`           | Set to `false` to allow everything, whatever permissions the bot has |
+| `RATE_LIMIT`   | `false`                 | Set to `true` to reject requests above Discord's rate limits with `429` |
 | `LATENCY_MS`   | `0`                     | Artificial latency added to all responses (ms)          |
 | `SEED_FILE`    | _(none)_                | Path to a JSON file loaded automatically at startup     |
 | `INTERACTION_TIMEOUT_MS` | `3000`        | How long Cordsim waits for a bot's answer to an HTTP interaction (Discord: 3 s) |

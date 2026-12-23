@@ -13,6 +13,9 @@ It lets you automate testing of bots and apps without connecting to the real Dis
 - OAuth2 flows (Authorization Code / Client Credentials)
 - File attachments
 - Audit log entries and AutoMod rules that act on what users write
+- Permissions, role hierarchy and timeouts: requests fail with the same errors
+  as on Discord
+- Rate limits (`RATE_LIMIT=true`) and any other error on demand
 - Gateway (WebSocket): Identify / Heartbeat / Resume, sharding, client commands,
   and Dispatch events for everything a request changes
 
@@ -201,6 +204,21 @@ pnpm build && DISABLE_AUTH=true pnpm start
 > Tokens that have been set up continue to work with their registered user information.  
 > Unregistered tokens are treated as a dummy Bot (`MockBot`).
 
+### Test a bot with limited permissions
+
+By default the bot owns the guilds you set up, so it may do everything. Give
+`bot_permissions` to have somebody else own the guild; the bot then gets a
+managed role with these permissions, like a bot added through an invite link.
+What `@everyone` may do is allowed as well.
+
+```json
+{ "name": "Test Guild", "bot_permissions": "268435456" }
+```
+
+This bot may manage roles, but only below its own. Everything else is answered with `403` and `50013: Missing Permissions` or
+`50001: Missing Access`. See [test-api.md](./test-api.md#permissions).
+`ENFORCE_PERMISSIONS=false` turns the checks off.
+
 ---
 
 ## 8. Connect to the Gateway (WebSocket)
@@ -296,6 +314,8 @@ shape.
 | `UPLOAD_PATH`  | `/data/uploads`         | Attachment storage directory                        |
 | `BASE_URL`     | `http://localhost:3000` | Used to generate attachment URLs                    |
 | `DISABLE_AUTH` | `false`                 | Set `true` to bypass authentication                 |
+| `ENFORCE_PERMISSIONS` | `true`           | Set `false` to allow everything, whatever permissions the bot has |
+| `RATE_LIMIT`   | `false`                 | Set `true` to reject requests above Discord's rate limits with `429` |
 | `LATENCY_MS`   | `0`                     | Artificial latency added to all responses (ms)      |
 | `SEED_FILE`    | _(none)_                | Path to a JSON file loaded automatically at startup |
 | `INTERACTION_TIMEOUT_MS` | `3000` | Deadline for a bot's answer to an HTTP interaction (ms) |

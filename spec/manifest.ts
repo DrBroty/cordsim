@@ -141,7 +141,7 @@ export interface ContractFixture {
   bannedUserId: string
   /** Seeded unbanned user used by the ban-creation branch. */
   banTargetUserId: string
-  /** Seeded thread (channel type 11) ID, archived, with the bot as a member */
+  /** Seeded thread (channel type 11) ID with the bot as a member */
   threadId: string
   /** Seeded thread that the bot has not joined. */
   joinableThreadId: string

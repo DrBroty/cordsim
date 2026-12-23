@@ -13,8 +13,12 @@ import type { Database } from './db'
 import { corsMiddleware } from './middleware/cors'
 import { versionMiddleware } from './middleware/version'
 import { createAuthMiddleware, type AppEnv } from './middleware/auth'
-import { rateLimitMiddleware } from './middleware/rate-limit'
+import { createPermissionMiddleware } from './middleware/permissions'
+import { createFaultMiddleware } from './middleware/faults'
+import { createRateLimitMiddleware } from './middleware/rate-limit'
 import { createLatencyMiddleware } from './middleware/latency'
+import { FaultList } from './rate-limits/faults'
+import { RateLimiter } from './rate-limits/limiter'
 import { createChannelRoutes } from './routes/channels'
 import { createGuildRoutes } from './routes/guilds'
 import { createUserRoutes } from './routes/users'
@@ -41,6 +45,7 @@ import {
   createGuildAdvancedRoutes,
 } from './routes/guild-advanced'
 import { createTestRoutes } from './routes/test'
+import { createTestLimitRoutes } from './routes/test-limits'
 import { createMockRoutes } from './routes/mock'
 import { createGatewayWebSocketHandler } from './gateway/server'
 import { registerGatewaySubscriptions } from './gateway/subscribe'
@@ -54,6 +59,10 @@ export interface BuildAppConfig {
   uploadPath?: string
   /** If true, any token is accepted */
   disableAuth: boolean
+  /** If false, the acting user's permissions are not checked (default true) */
+  enforcePermissions?: boolean
+  /** If true, requests above Discord's rate limits are rejected */
+  rateLimit?: boolean
   /** Artificial latency (ms) applied to all responses */
   latencyMs?: number
   /** Deadline (ms) for HTTP interaction responses (default 3000) */
@@ -92,14 +101,27 @@ export function buildApp(
   app.use('*', corsMiddleware)
   app.use('*', versionMiddleware)
 
+  const rateLimiter = new RateLimiter(config.rateLimit)
+  const faults = new FaultList()
+  app.use('*', createFaultMiddleware(faults))
+
   // Infrastructure APIs require no authentication (registered first)
   app.route('/', createMockRoutes(db, config.uploadPath ?? '/data/uploads'))
 
   // Test control APIs require no authentication
   app.route(
     '/',
-    createTestRoutes(db, config.baseUrl, config.interactionTimeoutMs)
+    createTestRoutes(
+      db,
+      config.baseUrl,
+      config.interactionTimeoutMs,
+      (token) => {
+        rateLimiter.clear(token)
+        faults.clear(token)
+      }
+    )
   )
+  app.route('/', createTestLimitRoutes(rateLimiter, faults))
 
   // OAuth2 is partially exempt from authentication (its endpoints validate
   // their own Bearer/client-credential auth internally), so it is mounted
@@ -123,6 +145,7 @@ export function buildApp(
   const gatewayHandler = createGatewayWebSocketHandler(db, {
     baseUrl: config.baseUrl,
     disableAuth: config.disableAuth,
+    rateLimiter,
   })
   // Forward resource-change events from gatewayBus to connected Gateway sessions
   const unsubscribeGateway = registerGatewaySubscriptions(
@@ -142,7 +165,10 @@ export function buildApp(
 
   app.use('*', authMiddleware)
   app.use('*', latencyMiddleware)
-  app.use('*', rateLimitMiddleware)
+  app.use('*', createRateLimitMiddleware(db, rateLimiter))
+  if (config.enforcePermissions !== false) {
+    app.use('*', createPermissionMiddleware(db))
+  }
 
   // Normalize version prefixes and mount each route
   // /api/v10/ → /

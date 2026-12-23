@@ -308,3 +308,72 @@ describe('Gateway close codes', () => {
     expect(await second.closed).toBe(GatewayCloseCode.InvalidSeq)
   })
 })
+
+describe('Gateway rate limits', () => {
+  let scenario: GatewayScenario
+
+  beforeEach(async () => {
+    scenario = await createGatewayScenario()
+  })
+
+  afterEach(async () => {
+    await scenario.close()
+  })
+
+  const setEnabled = (enabled: boolean): Promise<unknown> =>
+    scenario.rest('PUT', '/_test/rate-limits', { enabled })
+
+  it('closes connections that send more than 120 events a minute', async () => {
+    const client = await scenario.connect()
+    await setEnabled(true)
+    for (let count = 0; count < 119; count++) {
+      client.send(GatewayOp.PresenceUpdate, { status: 'idle' })
+    }
+    await client.take()
+    client.send(GatewayOp.PresenceUpdate, { status: 'idle' })
+    expect(await client.closed).toBe(GatewayCloseCode.RateLimited)
+  })
+
+  it('allows one IDENTIFY in five seconds', async () => {
+    await setEnabled(true)
+    const identify = { token: SCENARIO.token, intents: 0 }
+    const first = await scenario.open()
+    first.send(GatewayOp.Identify, identify)
+    expect(await first.takeNames()).toEqual(['READY'])
+    const second = await scenario.open()
+    second.send(GatewayOp.Identify, identify)
+    expect(await second.takeNames()).toEqual([])
+    expect(second.opcodes).toContain(GatewayOp.InvalidSession)
+  })
+
+  it('allows one request for all members of a guild in 30 seconds', async () => {
+    const client = await scenario.connect()
+    const request = (data: Record<string, unknown>): Promise<unknown[]> => {
+      client.send(GatewayOp.RequestGuildMembers, { guild_id: guildId, ...data })
+      return client.take()
+    }
+    const all = { query: '', limit: 0, nonce: 'n1' }
+    const chunk = expect.objectContaining({
+      t: 'GUILD_MEMBERS_CHUNK',
+    }) as unknown
+    expect(await request(all)).toEqual([chunk])
+    expect(await request(all)).toEqual([chunk])
+
+    await setEnabled(true)
+    expect(await request(all)).toEqual([chunk])
+    expect(await request(all)).toEqual([
+      {
+        t: 'RATE_LIMITED',
+        d: {
+          opcode: 8,
+          retry_after: expect.toSatisfy(
+            (seconds: number) => seconds > 25 && seconds <= 30
+          ) as number,
+          meta: { guild_id: guildId, nonce: 'n1' },
+        },
+      },
+    ])
+    expect(await request({ query: 'al', limit: 0 })).toEqual([chunk])
+    expect(await request({ user_ids: [bobId] })).toEqual([chunk])
+  })
+})

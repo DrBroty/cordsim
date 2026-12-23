@@ -42,7 +42,11 @@ describe('stage instance routes', () => {
   })
 
   it('rejects a different Bot from creating, changing, or deleting a stage instance', async () => {
-    const otherToken = seedBot(db, 'Bot other-stage-routes')
+    const otherToken = seedBot(
+      db,
+      'Bot other-stage-routes',
+      '222222222222222222'
+    )
     const deniedHeaders = {
       Authorization: otherToken,
       'Content-Type': 'application/json',
