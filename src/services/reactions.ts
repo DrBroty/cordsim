@@ -46,7 +46,7 @@ function findReactionTarget(
  * @param emoji - Unicode emoji or `name:id` of a custom emoji
  * @returns The emoji as stored, or as given if nobody reacted with it
  */
-function resolveStoredEmoji(
+export function resolveStoredEmoji(
   db: Database,
   messageId: string,
   emoji: string

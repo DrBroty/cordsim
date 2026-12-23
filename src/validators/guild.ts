@@ -221,6 +221,9 @@ export function validateRoleUpdate(
 /** Maximum guild member nickname length (Discord's limit) */
 const NICK_MAX = 32
 
+/** Longest timeout: 28 days, with some tolerance for clock differences */
+const TIMEOUT_MAX_MS = 28 * 24 * 60 * 60 * 1000 + 60_000
+
 /** Guild member update request type */
 export interface GuildMemberUpdatePayload {
   nick?: string | null
@@ -232,14 +235,41 @@ export interface GuildMemberUpdatePayload {
 }
 
 /**
- * Validates a guild member update payload: `nick` length.
+ * Validates the end of a timeout.
+ * @param value - The `communication_disabled_until` field
+ * @returns The error, or null for valid values
+ */
+function validateTimeoutEnd(value: unknown): FieldError | null {
+  if (value === undefined || value === null) return null
+  const end = typeof value === 'string' ? Date.parse(value) : NaN
+  if (Number.isNaN(end)) {
+    return {
+      code: 'DATE_TIME_TYPE_PARSE',
+      message: `Could not parse ${JSON.stringify(value)}. Should be ISO8601.`,
+    }
+  }
+  // Discord documents the limit, but not the code it answers with.
+  return end - Date.now() > TIMEOUT_MAX_MS
+    ? {
+        code: 'DATE_TIME_TYPE_MAX',
+        message: 'Timeouts can end at most 28 days in the future.',
+      }
+    : null
+}
+
+/**
+ * Validates a guild member update payload: `nick` length and timeout end.
  * @param payload - Payload to validate
  * @returns Validation error map (empty when valid)
  */
 export function validateGuildMemberUpdate(
   payload: GuildMemberUpdatePayload
 ): ValidationErrors {
+  const timeoutError = validateTimeoutEnd(payload.communication_disabled_until)
   const errors: ValidationErrors = {
+    ...(timeoutError && {
+      communication_disabled_until: { _errors: [timeoutError] },
+    }),
     ...(payload.nick !== undefined &&
       payload.nick !== null &&
       payload.nick.length > NICK_MAX && {

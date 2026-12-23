@@ -20,6 +20,7 @@ import {
   type PollCreateParams,
   type PollObject,
 } from './polls'
+import { getThread, updateThread } from './threads'
 // Used for compile-time type drift detection.
 // When Renovate bumps discord-api-types, `pnpm lint:tsc` will fail if the
 // safe-field subset of MessageResponse is renamed or retyped upstream.
@@ -606,6 +607,10 @@ export function createMessage(
   params: MessageCreateParams,
   baseUrl: string
 ): MessageObject {
+  // Writing in an archived thread reopens it.
+  if (getThread(db, params.channelId)?.thread_metadata.archived) {
+    updateThread(db, params.channelId, { archived: false })
+  }
   const mentions = resolveMentions(db, {
     guildId: getGuildIdForChannel(db, params.channelId),
     channelId: params.channelId,

@@ -14,6 +14,7 @@ import {
   recordSoundboardPlayback,
 } from '../services/soundboard'
 import { parseJsonBody } from '../lib/route-helpers'
+import { hasGuildAccess } from '../services/guild-access'
 
 const SNOWFLAKE_PATTERN = /^(0|[1-9][0-9]*)$/
 
@@ -48,14 +49,8 @@ export function createSoundboardRoutes(db?: Database): Hono<AppEnv> {
       )
     }
     const channel = db
-      .prepare(
-        `SELECT c.guild_id, c.type, g.bot_token
-         FROM channels c LEFT JOIN guilds g ON g.id = c.guild_id
-         WHERE c.id = ?`
-      )
-      .get(channelId) as
-      | { guild_id: string | null; type: number; bot_token: string | null }
-      | undefined
+      .prepare('SELECT guild_id, type FROM channels WHERE id = ?')
+      .get(channelId) as { guild_id: string | null; type: number } | undefined
     if (!channel?.guild_id) {
       return c.json({ message: 'Unknown Channel', code: 10_003 }, 404)
     }
@@ -63,7 +58,7 @@ export function createSoundboardRoutes(db?: Database): Hono<AppEnv> {
       return c.json({ message: 'Unknown Channel', code: 10_003 }, 404)
     }
     const bot = c.get('bot')
-    if (bot?.token !== channel.bot_token) {
+    if (!bot || !hasGuildAccess(db, channel.guild_id, bot)) {
       return c.json({ message: 'Missing Access', code: 50_001 }, 403)
     }
     const payload = await parseJsonBody(c)

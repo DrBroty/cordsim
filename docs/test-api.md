@@ -26,7 +26,10 @@ The bot receives `GUILD_BAN_ADD`, `GUILD_MEMBER_REMOVE` and a
 A message posted this way is written by the user and checked by AutoMod.
 
 The user must exist (for example created via `POST /_test/users`), otherwise
-the request fails with `400`.
+the request fails with `400`. In a guild, the user needs the same permissions
+as on Discord: here `BAN_MEMBERS` through a role, and a highest role above the
+banned member's. The guild's owner may do everything (see
+[Permissions](#permissions)).
 
 ---
 
@@ -66,12 +69,14 @@ curl -X POST http://localhost:3000/_test/setup \
 | `guilds`                   | —        | Array of Guilds to create                          |
 | `guilds[].id`              | —        | Guild ID (auto-generated if omitted)               |
 | `guilds[].name`            | ✅       | Guild name                                         |
+| `guilds[].owner_id`        | —        | User who owns the guild, created if missing (default: the bot) |
+| `guilds[].bot_permissions` | —        | Permission bitfield of the bot. It gets a managed role with these permissions, and unless `owner_id` is given, a new user owns the guild |
 | `guilds[].channels`        | —        | Array of channels to create                        |
 | `guilds[].channels[].id`   | —        | Channel ID (auto-generated if omitted)             |
 | `guilds[].channels[].name` | ✅       | Channel name                                       |
 | `guilds[].channels[].type` | —        | Channel type (`0`: text, default: `0`)             |
 
-**Response**: The setup result (including any auto-generated IDs)
+**Response**: The setup result (including any auto-generated IDs and each guild's `owner_id`)
 
 **Note**: Calling this twice with the same token returns `409 Conflict`.  
 For subsequent calls, delete the existing data first via `/_test/reset` or `DELETE /_test/setup/:token`.
@@ -103,7 +108,7 @@ curl -X POST http://localhost:3000/_test/reset \
   -d '{}'
 ```
 
-What gets deleted: messages, webhooks, invites, reactions, pins, embeds, attachments
+What gets deleted: messages, webhooks, invites, reactions, pins, embeds, attachments, [faults](#post-_testfaults--answer-requests-with-an-error) and counted requests
 
 ### Reset only a specific Bot's data
 
@@ -113,7 +118,7 @@ curl -X POST http://localhost:3000/_test/reset \
   -d '{"token": "Bot mytoken"}'
 ```
 
-Only messages sent by that Bot and Webhooks/Invites belonging to that Bot's Guilds are deleted.
+Only messages sent by that Bot, Webhooks/Invites belonging to that Bot's Guilds, and faults and counted requests of that token are deleted.
 
 ---
 
@@ -460,6 +465,104 @@ curl -X POST http://localhost:3000/_test/polls/1513052391153471489/votes \
 
 `DELETE /_test/polls/:messageId/votes/:answerId/:userId` takes a vote back
 (`MESSAGE_POLL_VOTE_REMOVE`): `204`, or `404` when there is no such vote.
+
+---
+
+## Permissions
+
+Every request is checked for the permissions Discord requires, with channel
+overwrites, role hierarchy and timeouts taken into account:
+
+| Answer | When |
+| ------ | ---- |
+| `403` `50001: Missing Access` | The guild or channel cannot be seen, or `CONNECT` is missing in a voice channel |
+| `403` `50013: Missing Permissions` | A permission is missing, or a member or role is not below the acting user's highest role |
+| `400` `50083: Thread is archived` | The thread has to be unarchived first |
+| `403` `160005: Thread is locked` | Only members with `MANAGE_THREADS` can write in it |
+
+- The owner of a guild may do everything. That is the bot itself unless
+  `/_test/setup` gets `owner_id` or `bot_permissions`.
+- As on Discord, new roles are created at position 1, below every existing
+  role. Of two roles with the same position the older one is higher.
+- A second bot has access to a guild only as a member of it.
+- `ENFORCE_PERMISSIONS=false` turns the checks off.
+
+---
+
+## `PUT /_test/rate-limits` — Turn rate limits on or off
+
+```bash
+curl -X PUT http://localhost:3000/_test/rate-limits \
+  -H "Content-Type: application/json" \
+  -d '{"enabled": true}'
+```
+
+Starts with the value of `RATE_LIMIT` (default: off) and applies to the whole
+server. Every call also forgets the requests counted so far; `GET` on the same
+path returns the current setting.
+
+While it is on, requests above a limit get `429` with `retry_after`,
+`Retry-After` and the `X-RateLimit-*` headers. Discord does not publish its
+limits, so Cordsim uses values bot developers commonly observe:
+
+| Requests                                  | Limit          |
+| ----------------------------------------- | -------------- |
+| All of a bot together (global)            | 50 per second  |
+| Send or edit messages, per channel        | 5 in 5 s each  |
+| Delete messages, per channel              | 5 per second   |
+| Bulk delete, per channel                  | 1 per second   |
+| Add or remove reactions, per channel      | 1 in 0.25 s    |
+| Change a channel's name or topic          | 2 in 10 min    |
+| Execute a webhook                         | 5 in 2 s       |
+| `GET /gateway/bot`                        | 2 in 5 s       |
+| Everything else, per guild or channel     | 10 in 10 s     |
+
+The limits of the Gateway are documented by Discord:
+
+| Commands                                  | Limit          | When exceeded |
+| ----------------------------------------- | -------------- | ------------- |
+| All of a connection together              | 120 in 60 s    | Closed with `4008` |
+| `IDENTIFY`, per bot                       | 1 in 5 s       | Invalid Session (opcode 9) |
+| All members of a guild (opcode 8)         | 1 in 30 s      | `RATE_LIMITED` event |
+
+---
+
+## `POST /_test/faults` — Answer requests with an error
+
+Makes the next matching requests fail, so you can test how your bot copes with
+an outage, a rate limit or an error that is hard to provoke. The requests are
+not carried out.
+
+```bash
+# The next two messages fail with 503
+curl -X POST http://localhost:3000/_test/faults \
+  -H "Content-Type: application/json" \
+  -d '{"method": "POST", "path": "/channels/*/messages", "status": 503, "times": 2}'
+
+# The next request hits a rate limit of one minute
+curl -X POST http://localhost:3000/_test/faults \
+  -H "Content-Type: application/json" \
+  -d '{"path": "/users/@me", "status": 429, "retry_after": 60}'
+```
+
+| Field         | Required | Description                                                       |
+| ------------- | -------- | ----------------------------------------------------------------- |
+| `path`        | ✅       | Path without `/api/v10`; `*` stands for exactly one segment       |
+| `status`      | ✅       | HTTP status, `400` to `599`                                       |
+| `method`      | —        | HTTP method (default: every method)                               |
+| `times`       | —        | Number of requests to answer this way (default `1`)               |
+| `code`        | —        | Discord error code (default `0`)                                  |
+| `message`     | —        | Error message (default: Discord's text for the code or status)    |
+| `retry_after` | —        | Status `429`: seconds to wait (default `1`)                       |
+| `scope`       | —        | Status `429`: `user` (default), `global` or `shared`              |
+| `token`       | —        | Only affect requests with this `Authorization` header             |
+
+**Response**: `201` with the fault including its `id`, or `400` for invalid
+fields. If several faults match a request, the oldest one is used.
+
+`GET /_test/faults` lists the ones that still wait for requests,
+`DELETE /_test/faults/:id` removes one (`204`, or `404`) and
+`DELETE /_test/faults` all of them.
 
 ---
 

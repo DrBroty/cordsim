@@ -63,12 +63,14 @@ function safeDecode(value: string): string {
  * @param db - Database
  * @param baseUrl - Base URL (used for injected message attachment URL generation)
  * @param interactionTimeoutMs - Deadline for HTTP interaction responses
+ * @param onReset - Called on `/_test/reset` with the token it is limited to
  * @returns Hono router instance
  */
 export function createTestRoutes(
   db: Database,
   baseUrl: string,
-  interactionTimeoutMs = DEFAULT_INTERACTION_TIMEOUT_MS
+  interactionTimeoutMs = DEFAULT_INTERACTION_TIMEOUT_MS,
+  onReset?: (token?: string) => void
 ): Hono {
   const app = new Hono()
 
@@ -84,6 +86,8 @@ export function createTestRoutes(
       guilds?: {
         id?: string
         name: string
+        owner_id?: string
+        bot_permissions?: string | number
         channels?: { id?: string; name: string; type?: number }[]
       }[]
     }>()
@@ -147,6 +151,7 @@ export function createTestRoutes(
     }
 
     resetTestData(db, token)
+    onReset?.(token)
     return c.body(null, 204)
   })
 

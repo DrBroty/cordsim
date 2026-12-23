@@ -16,6 +16,8 @@ services:
       BASE_URL: http://localhost:3000
       LOG_LEVEL: info
       DISABLE_AUTH: "false"
+      ENFORCE_PERMISSIONS: "true"
+      RATE_LIMIT: "false"
       LATENCY_MS: "0"
       # SEED_FILE: /config/seed.json
     volumes:

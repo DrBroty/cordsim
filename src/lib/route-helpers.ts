@@ -69,6 +69,16 @@ export async function parseJsonBody(
     : {}
 }
 
+/**
+ * Removes the version prefix, so `/api/v10/channels/1`, `/api/channels/1` and
+ * `/channels/1` are treated alike.
+ * @param path - Request path
+ * @returns The path without `/api` or `/api/v10`
+ */
+export function stripApiPrefix(path: string): string {
+  return path.replace(/^\/api(?:\/v10)?(?=\/)/, '')
+}
+
 /** Fields the mock reads from a Slack-compatible webhook payload */
 export interface SlackWebhookBody {
   text?: string

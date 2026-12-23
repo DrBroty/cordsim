@@ -55,8 +55,10 @@ src/
 ├── snowflake.ts      # Snowflake ID generation (Discord Epoch 1420070400000n)
 ├── errors.ts         # DiscordErrorCode map + discordError() / validationError() helpers
 ├── lib/              # Shared route helpers (requireEntity, parseLimitQuery, parseJsonBody)
-├── middleware/       # auth, cors, latency, rate-limit, version
+├── middleware/       # auth, cors, faults, latency, permissions, rate-limit, version
 ├── routes/           # Hono route factories: createXxxRoutes(db, ...)
+├── permissions/      # Which permissions every endpoint needs (rules per area, PermissionContext)
+├── rate-limits/      # Rate limiter, limits per endpoint, faults
 ├── services/         # DB operation logic (called from routes and the Gateway)
 ├── validators/       # Request validation (errors follow the Discord spec format)
 ├── gateway/          # Gateway WebSocket: server, session(+SessionManager), commands (client opcodes), opcodes, bus, subscribe,
@@ -74,7 +76,8 @@ docs/       # getting-started, test-api, libraries
 
 - `corsMiddleware` and `versionMiddleware` run on all requests.
 - Auth-exempt routes are mounted **before** the auth middleware: mock (`/`), test-control (`/`), OAuth2 (validates its own auth), and the Gateway WebSocket (`GET /`, authenticated inside IDENTIFY).
-- Then `authMiddleware` → `latencyMiddleware` → `rateLimitMiddleware`.
+- The fault middleware (`/_test/faults`) comes first of all, so it covers every Discord endpoint.
+- Then auth → latency → rate limit → permission middleware.
 - Bot-authenticated route groups (channels, guilds, users, gateway, webhooks, invites) are each mounted under **all three prefixes** — `/api/v10`, `/api`, and `` (bare) — via the `routePrefix` loop.
 
 ## Code Conventions
@@ -104,8 +107,9 @@ paths before parameterized ones (e.g. `/channels/:cid/messages/pins` before
 1. Add the DB operation to `src/services/` (jsdoc required).
 2. Add the route to the relevant factory in `src/routes/`.
 3. Add validation to `src/validators/` if needed.
-4. Add tests (`src/routes/xxx.test.ts`).
-5. **Add an entry to `spec/manifest.ts`** — the single source of truth for drift detection and contract tests.
+4. Add a permission rule to `src/permissions/` if Discord requires a permission.
+5. Add tests (`src/routes/xxx.test.ts`).
+6. **Add an entry to `spec/manifest.ts`** — the single source of truth for drift detection and contract tests.
 
 ## Testing
 
@@ -162,6 +166,8 @@ Notes:
 | `BASE_URL`     | `http://localhost:3000` | Base URL used to generate attachment URLs      |
 | `LOG_LEVEL`    | `info`                  | `debug` / `info` / `warn` / `error`            |
 | `DISABLE_AUTH` | `false`                 | `true` accepts any token                       |
+| `ENFORCE_PERMISSIONS` | `true`           | `false` turns the permission checks off        |
+| `RATE_LIMIT`   | `false`                 | `true` answers requests above a rate limit with 429 |
 | `LATENCY_MS`   | `0`                     | Artificial latency added to all responses      |
 | `SEED_FILE`    | _(none)_                | JSON (`{ "bots": [...] }`) loaded at startup — see `seed.example.json` |
 | `INTERACTION_TIMEOUT_MS` | `3000`   | Deadline for a bot's answer to an HTTP interaction (ms) |
@@ -181,6 +187,9 @@ Notes:
 - **Every state change emits its Gateway event in the service**, via `emitDispatch` (`src/gateway/bus.ts`). A new event needs an entry in `src/gateway/events.ts` (intents, permissions, shard); `src/gateway/deliver.ts` decides per session who receives it.
 - **Audit log**: services call `recordAuditLog` (`src/services/audit-log.ts`). The acting user and the `X-Audit-Log-Reason` come from `currentActor()` (`src/lib/request-actor.ts`), set by the auth middleware; the `X-Cordsim-User` header lets a request act as another user.
 - **AutoMod** checks messages before they are stored: `saveModerated` in `src/services/auto-moderation-engine.ts`.
+- **Permissions** are checked in one place, before the route runs: `src/middleware/permissions.ts` looks up the rule of the endpoint in `src/permissions/`. Endpoints without a rule only require access to the guild or channel in their path, so **a new endpoint that needs a permission needs a rule there**. Routes and services do not check permissions themselves, except where the answer depends on more than allowed or not (e.g. bulk ban).
+- **Test bots own their guild** and may do everything. Users who act via `X-Cordsim-User` need real permissions: `scenario.grant(userId, 'BanMembers')` in Gateway tests, `bot_permissions` in `/_test/setup` for a limited bot.
+- **Rate limits and faults** (`src/rate-limits/`) live in memory, not in the database.
 - **HTTP interactions**: once an application has an Interactions Endpoint URL (`interaction_endpoints` table, set via `/_test/applications/:id/interactions-endpoint`), `createInteraction` no longer emits Gateway `INTERACTION_CREATE`; `/_test/interactions` delivers the interaction signed over HTTP (`src/services/interaction-delivery.ts`) and waits for the answer. Real Discord never sends both.
 
 ## Spec Drift Tracking

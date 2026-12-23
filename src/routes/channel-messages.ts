@@ -276,7 +276,18 @@ export function createChannelMessageRoutes(
       return c.json(err.body, 404)
     }
 
-    if (bot && existing.author.id !== bot.user_id) {
+    const payload = (await parseJsonBody(c)) as Pick<
+      MessageCreatePayload,
+      'embeds' | 'components'
+    > & {
+      content?: string | null
+      flags?: number
+      allowed_mentions?: AllowedMentions | null
+    }
+
+    // Other users can only edit the flags, e.g. to suppress embeds.
+    const isOnlyFlags = Object.keys(payload).join(',') === 'flags'
+    if (bot && !isOnlyFlags && existing.author.id !== bot.user_id) {
       const err = discordError(
         DiscordErrorCode.CANNOT_EDIT_OTHER,
         'Cannot edit a message authored by another user',
@@ -284,11 +295,6 @@ export function createChannelMessageRoutes(
       )
       return c.json(err.body, 403)
     }
-
-    const payload = (await parseJsonBody(c)) as Pick<
-      MessageCreatePayload,
-      'embeds' | 'components'
-    > & { content?: string | null; allowed_mentions?: AllowedMentions | null }
 
     const errors = validateMessageCreate(payload)
     if (Object.keys(errors).length > 0) {
@@ -310,9 +316,8 @@ export function createChannelMessageRoutes(
   })
 
   // DELETE /channels/:channelId/messages/:messageId — Delete a message
-  // Unlike PATCH (which enforces authorship), deletion is intentionally not
-  // ownership-guarded: the mock does not model MANAGE_MESSAGES, and real
-  // Discord permits deleting other users' messages with that permission.
+  // Unlike PATCH, this is not limited to the author: the permission rules
+  // require MANAGE_MESSAGES for other users' messages.
   app.delete('/channels/:channelId/messages/:messageId', (c) => {
     const { channelId, messageId } = c.req.param()
     const deleted = deleteMessage(db, messageId, channelId)

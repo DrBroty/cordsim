@@ -39,6 +39,8 @@ import {
 import { validateAutoModerationRule } from '../validators/auto-moderation'
 import { listVoiceRegions } from '../services/catalog'
 import { getGuildEmojis } from '../services/guild-emojis'
+import { getViewableChannelIds, hasGuildAccess } from '../services/guild-access'
+import { isAboveMember } from '../services/role-hierarchy'
 import { deleteGuildIntegration } from '../services/integrations'
 import { getActiveThreadsForUser } from '../services/threads'
 import {
@@ -262,12 +264,10 @@ function requireGuildAccess(
   db: Database,
   guildId: string
 ): Response | JsonObject {
-  const row = db
-    .prepare('SELECT bot_token FROM guilds WHERE id = ?')
-    .get(guildId) as { bot_token: string } | undefined
+  const row = db.prepare('SELECT id FROM guilds WHERE id = ?').get(guildId) as
+    JsonObject | undefined
   if (!row) return unknown(c, DiscordErrorCode.UNKNOWN_GUILD, 'Unknown Guild')
-  const bot = c.get('bot')
-  return bot?.token === row.bot_token
+  return hasGuildAccess(db, guildId, c.get('bot'))
     ? row
     : c.json(
         { message: 'Missing Access', code: DiscordErrorCode.MISSING_ACCESS },
@@ -470,10 +470,13 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
     const { owner_id: ownerId } = db
       .prepare('SELECT owner_id FROM guilds WHERE id = ?')
       .get(guildId) as { owner_id: string }
-    // Unknown users, the owner and already banned users cannot be banned.
+    // Unknown users, the owner, members with a higher role and already banned
+    // users cannot be banned.
+    const actorId = c.get('bot')?.user_id ?? ''
     const banned = userIds.filter(
       (userId) =>
         userId !== ownerId &&
+        isAboveMember(db, guildId, actorId, userId) &&
         db.prepare('SELECT 1 FROM users WHERE id = ?').get(userId) !==
           undefined &&
         createGuildBan(db, guildId, userId, reason, seconds)
@@ -797,10 +800,21 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
   })
 
   app.get('/guilds/:guildId/scheduled-events', (c) => {
-    const access = requireGuildAccess(c, db, c.req.param('guildId'))
-    return access instanceof Response
-      ? access
-      : c.json(listGuildScheduledEvents(db, c.req.param('guildId')))
+    const { guildId } = c.req.param()
+    const access = requireGuildAccess(c, db, guildId)
+    if (access instanceof Response) return access
+    // Events in channels the user cannot view are left out.
+    const viewable = getViewableChannelIds(
+      db,
+      guildId,
+      c.get('bot')?.user_id ?? ''
+    )
+    return c.json(
+      listGuildScheduledEvents(db, guildId).filter(
+        ({ channel_id: channelId }) =>
+          typeof channelId !== 'string' || viewable.has(channelId)
+      )
+    )
   })
   app.post('/guilds/:guildId/scheduled-events', async (c) => {
     const { guildId } = c.req.param()
@@ -1105,9 +1119,9 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
     const access = requireGuildAccess(c, db, guildId)
     if (access instanceof Response) return access
     const state = getGuildVoiceState(db, guildId, c.get('bot')?.user_id ?? '')
-    return state
-      ? c.json(state)
-      : unknown(c, DiscordErrorCode.UNKNOWN_MEMBER, 'Unknown Member')
+    return state?.channel_id == null
+      ? unknown(c, DiscordErrorCode.UNKNOWN_VOICE_STATE, 'Unknown Voice State')
+      : c.json(state)
   })
   app.patch('/guilds/:guildId/voice-states/@me', async (c) => {
     const { guildId } = c.req.param()
@@ -1126,9 +1140,9 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
     const access = requireGuildAccess(c, db, guildId)
     if (access instanceof Response) return access
     const state = getGuildVoiceState(db, guildId, userId)
-    return state
-      ? c.json(state)
-      : unknown(c, DiscordErrorCode.UNKNOWN_MEMBER, 'Unknown Member')
+    return state?.channel_id == null
+      ? unknown(c, DiscordErrorCode.UNKNOWN_VOICE_STATE, 'Unknown Voice State')
+      : c.json(state)
   })
   app.patch('/guilds/:guildId/voice-states/:userId', async (c) => {
     const { guildId, userId } = c.req.param()

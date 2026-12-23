@@ -23,6 +23,7 @@ export const DiscordErrorCode = {
   UNKNOWN_INTERACTION: 10_062,
   UNKNOWN_APPLICATION_COMMAND: 10_063,
   UNKNOWN_BAN: 10_026,
+  UNKNOWN_VOICE_STATE: 10_065,
   // 30xxx — Limit exceeded
   MAX_PINS_REACHED: 30_003,
   MAX_ROLES_REACHED: 30_005,
@@ -32,6 +33,7 @@ export const DiscordErrorCode = {
   // 40xxx — Other errors
   UNAUTHORIZED: 40_001,
   REQUEST_TOO_LARGE: 40_005,
+  NOT_CONNECTED_TO_VOICE: 40_032,
   ALREADY_PINNED: 40_041,
   INTERACTION_ALREADY_ACKNOWLEDGED: 40_060,
   // 50xxx — Operation not allowed
@@ -47,8 +49,12 @@ export const DiscordErrorCode = {
   INVALID_FORM_BODY: 50_035,
   INVALID_API_VERSION: 50_041,
   FILE_TOO_LARGE: 50_045,
+  THREAD_ARCHIVED: 50_083,
+  CANNOT_SEND_VOICE_EFFECT: 50_167,
   // 160xxx — Threads
+  CANNOT_REPLY_WITHOUT_HISTORY: 160_002,
   THREAD_ALREADY_CREATED: 160_004,
+  THREAD_LOCKED: 160_005,
   // 200xxx — Auto Moderation
   BLOCKED_BY_AUTO_MODERATION: 200_000,
 } as const
@@ -117,6 +123,7 @@ export const ERROR_MESSAGES = {
   [DiscordErrorCode.UNKNOWN_INTERACTION]: 'Unknown Interaction',
   [DiscordErrorCode.UNKNOWN_APPLICATION_COMMAND]: 'Unknown Application Command',
   [DiscordErrorCode.UNKNOWN_BAN]: 'Unknown Ban',
+  [DiscordErrorCode.UNKNOWN_VOICE_STATE]: 'Unknown Voice State',
   [DiscordErrorCode.MAX_PINS_REACHED]:
     'Maximum number of pins reached for the channel (250)',
   [DiscordErrorCode.MAX_ROLES_REACHED]:
@@ -129,6 +136,8 @@ export const ERROR_MESSAGES = {
     'Maximum number of attachments in a message reached (10)',
   [DiscordErrorCode.UNAUTHORIZED]: 'Unauthorized',
   [DiscordErrorCode.REQUEST_TOO_LARGE]: 'Request entity too large',
+  [DiscordErrorCode.NOT_CONNECTED_TO_VOICE]:
+    'Target user is not connected to voice.',
   [DiscordErrorCode.ALREADY_PINNED]: 'This message was already pinned',
   [DiscordErrorCode.INTERACTION_ALREADY_ACKNOWLEDGED]:
     'Interaction has already been acknowledged',
@@ -136,8 +145,9 @@ export const ERROR_MESSAGES = {
   [DiscordErrorCode.CANNOT_EDIT_OTHER]:
     'Cannot edit a message authored by another user',
   [DiscordErrorCode.EMPTY_MESSAGE]: 'Cannot send an empty message',
-  [DiscordErrorCode.MISSING_PERMISSIONS]:
-    'You lack permissions to perform that action',
+  // The documentation words this differently ("You lack permissions to perform
+  // that action"), the API answers with the text below.
+  [DiscordErrorCode.MISSING_PERMISSIONS]: 'Missing Permissions',
   [DiscordErrorCode.INVALID_BULK_DELETE]:
     'Provided too many messages to delete',
   [DiscordErrorCode.WRONG_PIN_CHANNEL]:
@@ -150,6 +160,28 @@ export const ERROR_MESSAGES = {
   [DiscordErrorCode.INVALID_FORM_BODY]: 'Invalid Form Body',
   [DiscordErrorCode.INVALID_API_VERSION]: 'Invalid API version provided',
   [DiscordErrorCode.FILE_TOO_LARGE]: 'File uploaded exceeds the maximum size',
+  [DiscordErrorCode.THREAD_ARCHIVED]: 'Thread is archived',
+  [DiscordErrorCode.CANNOT_SEND_VOICE_EFFECT]:
+    'Cannot send voice effect when user is server muted, deafened, or suppressed',
+  [DiscordErrorCode.CANNOT_REPLY_WITHOUT_HISTORY]:
+    'Cannot reply without permission to read message history',
+  [DiscordErrorCode.THREAD_LOCKED]: 'Thread is locked',
   [DiscordErrorCode.THREAD_ALREADY_CREATED]:
     'A thread has already been created for this message',
 } as const
+
+/** A Discord error that ends the current request when thrown */
+export class DiscordApiError extends Error {
+  /**
+   * Creates the error.
+   * @param status - HTTP status
+   * @param code - Discord error code; decides the message
+   */
+  constructor(
+    readonly status: 400 | 403 | 404,
+    readonly code: keyof typeof ERROR_MESSAGES
+  ) {
+    super(ERROR_MESSAGES[code])
+    this.name = 'DiscordApiError'
+  }
+}

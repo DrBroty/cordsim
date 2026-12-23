@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono'
 import type { Database } from '../db'
 import { DiscordErrorCode, discordError, validationError } from '../errors'
 import type { AppEnv } from '../middleware/auth'
+import { hasGuildAccess } from '../services/guild-access'
 import {
   createStageInstance,
   deleteStageInstance,
@@ -24,13 +25,6 @@ function missingAccess(c: Context<AppEnv>): Response {
     discordError(DiscordErrorCode.MISSING_ACCESS, 'Missing Access', 403).body,
     403
   )
-}
-
-function ownsGuild(c: Context<AppEnv>, db: Database, guildId: string): boolean {
-  const guild = db
-    .prepare('SELECT bot_token FROM guilds WHERE id = ?')
-    .get(guildId) as { bot_token: string } | undefined
-  return guild?.bot_token === c.get('bot')?.token
 }
 
 function validPrivacyLevel(value: unknown): value is 1 | 2 {
@@ -65,7 +59,8 @@ export function createStageInstanceRoutes(db: Database): Hono<AppEnv> {
           .body,
         404
       )
-    if (!ownsGuild(c, db, channel.guild_id)) return missingAccess(c)
+    if (!hasGuildAccess(db, channel.guild_id, c.get('bot')))
+      return missingAccess(c)
     if (
       payload.guild_scheduled_event_id &&
       !SNOWFLAKE.test(payload.guild_scheduled_event_id)
@@ -104,7 +99,9 @@ export function createStageInstanceRoutes(db: Database): Hono<AppEnv> {
           .body,
         404
       )
-    return ownsGuild(c, db, stage.guild_id) ? c.json(stage) : missingAccess(c)
+    return hasGuildAccess(db, stage.guild_id, c.get('bot'))
+      ? c.json(stage)
+      : missingAccess(c)
   })
   app.patch('/stage-instances/:channelId', async (c) => {
     const channelId = c.req.param('channelId')
@@ -131,7 +128,8 @@ export function createStageInstanceRoutes(db: Database): Hono<AppEnv> {
           .body,
         404
       )
-    if (!ownsGuild(c, db, current.guild_id)) return missingAccess(c)
+    if (!hasGuildAccess(db, current.guild_id, c.get('bot')))
+      return missingAccess(c)
     const stage = updateStageInstance(db, channelId, {
       topic: payload.topic,
       privacyLevel: payload.privacy_level,
@@ -154,7 +152,8 @@ export function createStageInstanceRoutes(db: Database): Hono<AppEnv> {
           .body,
         404
       )
-    if (!ownsGuild(c, db, current.guild_id)) return missingAccess(c)
+    if (!hasGuildAccess(db, current.guild_id, c.get('bot')))
+      return missingAccess(c)
     return deleteStageInstance(db, channelId)
       ? c.body(null, 204)
       : c.json(

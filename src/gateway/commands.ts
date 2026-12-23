@@ -11,6 +11,7 @@
 import { randomBytes } from 'node:crypto'
 import { GatewayIntentBits } from 'discord-api-types/v10'
 import type { Database } from '../db'
+import type { RateLimit, RateLimiter } from '../rate-limits/limiter'
 import {
   getEffectiveChannelPermissions,
   getGuildIdsOfBot,
@@ -42,12 +43,15 @@ export interface CommandContext {
   db: Database
   manager: SessionManager
   session: Session
+  rateLimiter: RateLimiter
 }
 
 /** Members sent in one GUILD_MEMBERS_CHUNK */
 const MEMBERS_PER_CHUNK = 1000
 /** Members a request for a name prefix or for user IDs returns at most */
 const MAX_REQUESTED_MEMBERS = 100
+/** Requests for all members of a guild a bot may make */
+const ALL_MEMBERS_LIMIT: RateLimit = { limit: 1, windowMs: 30_000 }
 /** Longest nonce (in bytes) that is sent back */
 const MAX_NONCE_BYTES = 32
 
@@ -82,6 +86,26 @@ function canAccessGuild(
       ? db.prepare('SELECT 1 FROM guilds WHERE id = ?').get(guildId) !==
         undefined
       : isBotInGuild(db, guildId, session.botId))
+  )
+}
+
+/**
+ * Adds the prefix bot tokens have in the REST API and in the database.
+ * @param token - Token a client identified with
+ * @returns The token with its prefix
+ */
+function toBotToken(token: string): string {
+  return token.startsWith('Bot ') ? token : `Bot ${token}`
+}
+
+/**
+ * Checks whether a nonce is sent back. Longer ones are ignored.
+ * @param nonce - The `nonce` a client sent
+ * @returns true for a string that is short enough
+ */
+function isValidNonce(nonce: unknown): nonce is string {
+  return (
+    typeof nonce === 'string' && Buffer.byteLength(nonce) <= MAX_NONCE_BYTES
   )
 }
 
@@ -130,9 +154,7 @@ function updatePresence(context: CommandContext, data: JsonObject): void {
   const presence = parsePresence(data)
   if (!presence) return
   session.presence = presence
-  const token = session.token.startsWith('Bot ')
-    ? session.token
-    : `Bot ${session.token}`
+  const token = toBotToken(session.token)
   for (const guildId of getGuildIdsOfBot(db, token, session.botId)) {
     if (!isOnShard(session.shard, guildId)) continue
     emitDispatch({
@@ -293,6 +315,37 @@ function selectRequestedMembers(
 }
 
 /**
+ * Counts a request for all members of a guild and answers with RATE_LIMITED
+ * if there are too many. Other requests for members are not limited.
+ * @param context - Command context
+ * @param guildId - Guild ID
+ * @param data - Command data
+ * @returns true if the request was rejected
+ */
+function rejectFrequentMemberRequest(
+  { manager, rateLimiter, session }: CommandContext,
+  guildId: string,
+  { limit, nonce, query, user_ids: userIds }: JsonObject
+): boolean {
+  if (!rateLimiter.enabled) return false
+  const isForAllMembers =
+    userIds === undefined && query === '' && Number(limit ?? 0) === 0
+  if (!isForAllMembers) return false
+  const { isAllowed, resetAfterMs } = rateLimiter.take(
+    toBotToken(session.token),
+    `members:${guildId}`,
+    ALL_MEMBERS_LIMIT
+  )
+  if (isAllowed) return false
+  sendDispatch(manager, session, 'RATE_LIMITED', {
+    opcode: GatewayOp.RequestGuildMembers,
+    retry_after: resetAfterMs / 1000,
+    meta: { guild_id: guildId, ...(isValidNonce(nonce) && { nonce }) },
+  })
+  return true
+}
+
+/**
  * Handles Request Guild Members (op 8).
  * @param context - Command context
  * @param data - Command data
@@ -305,6 +358,8 @@ function requestGuildMembers(context: CommandContext, data: JsonObject): void {
   if (!canAccessGuild(context, guildId)) return
   const selection = selectRequestedMembers(context, guildId, data)
   if (!selection) return
+
+  if (rejectFrequentMemberRequest(context, guildId, data)) return
 
   const { members, notFound } = selection
   const { nonce } = data
@@ -331,8 +386,7 @@ function requestGuildMembers(context: CommandContext, data: JsonObject): void {
             : []
         }),
       }),
-      ...(typeof nonce === 'string' &&
-        Buffer.byteLength(nonce) <= MAX_NONCE_BYTES && { nonce }),
+      ...(isValidNonce(nonce) && { nonce }),
     })
   }
 }

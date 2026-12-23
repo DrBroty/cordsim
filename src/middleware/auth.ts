@@ -17,6 +17,9 @@ import { parseAuditLogReason, runAsActor } from '../lib/request-actor'
  */
 export const ACT_AS_HEADER = 'X-Cordsim-User'
 
+/** User ID of unknown tokens while authentication is disabled */
+export const DUMMY_BOT_ID = '000000000000000000'
+
 /**
  * Path prefixes that do not require authentication
  *
@@ -95,7 +98,7 @@ export interface AppEnv {
 function createDummyBot(token: string): BotRecord {
   return {
     token,
-    user_id: '000000000000000000',
+    user_id: DUMMY_BOT_ID,
     username: 'MockBot',
     discriminator: '0',
     bot: 1,
@@ -213,11 +216,11 @@ export const createAuthMiddleware =
       if (disableAuth) {
         c.set('accessToken', {
           token,
-          client_id: '000000000000000000',
-          user_id: '000000000000000000',
+          client_id: DUMMY_BOT_ID,
+          user_id: DUMMY_BOT_ID,
           scope: '',
         } satisfies AccessTokenRecord)
-        await proceedAs(c, '000000000000000000', next)
+        await proceedAs(c, DUMMY_BOT_ID, next)
         return
       }
 

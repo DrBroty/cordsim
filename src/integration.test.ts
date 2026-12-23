@@ -11,7 +11,8 @@ import { initializeDatabase, closeDatabase } from './db'
 import { corsMiddleware } from './middleware/cors'
 import { versionMiddleware } from './middleware/version'
 import { createAuthMiddleware } from './middleware/auth'
-import { rateLimitMiddleware } from './middleware/rate-limit'
+import { createRateLimitMiddleware } from './middleware/rate-limit'
+import { RateLimiter } from './rate-limits/limiter'
 import { createChannelRoutes } from './routes/channels'
 import { createGuildRoutes } from './routes/guilds'
 import { createUserRoutes } from './routes/users'
@@ -46,7 +47,7 @@ function buildTestServer(db: Database): Hono {
 
   // Auth-required endpoints
   app.use('*', createAuthMiddleware(db, false))
-  app.use('*', rateLimitMiddleware)
+  app.use('*', createRateLimitMiddleware(db, new RateLimiter()))
 
   const prefixes = ['/api/v10', '/api', '']
   for (const prefix of prefixes) {
@@ -208,7 +209,8 @@ describe('Integration tests', () => {
       expect(res.headers.get('X-RateLimit-Remaining')).toBe('4')
       expect(res.headers.get('X-RateLimit-Reset')).toBeTruthy()
       expect(res.headers.get('X-RateLimit-Bucket')).toBeTruthy()
-      expect(res.headers.get('X-RateLimit-Scope')).toBe('user')
+      // Discord only sends the scope along with 429 responses.
+      expect(res.headers.get('X-RateLimit-Scope')).toBeNull()
     })
   })
 

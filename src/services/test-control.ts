@@ -8,6 +8,8 @@ import { saveModerated } from './auto-moderation-engine'
 import { randomBytes } from 'node:crypto'
 import type { Database } from '../db'
 import { generateSnowflake } from '../snowflake'
+import { DEFAULT_EVERYONE_PERMISSIONS } from './permissions'
+import { createRole } from './guild-roles'
 import { gatewayBus } from '../gateway/bus'
 import { buildGuildCreatePayload } from './guilds'
 import { getGuildMember } from './guild-members'
@@ -36,6 +38,14 @@ export interface SetupRequest {
 export interface SetupGuildRequest {
   id?: string
   name: string
+  /** Owner of the guild; created if the user does not exist yet */
+  owner_id?: string
+  /**
+   * Permissions of the bot as a bitfield. The bot gets a managed role with
+   * them, and somebody else owns the guild. By default the bot is the owner,
+   * who may do everything.
+   */
+  bot_permissions?: string | number
   channels?: SetupChannelRequest[]
 }
 
@@ -53,8 +63,56 @@ export interface SetupResponse {
   guilds: {
     id: string
     name: string
+    owner_id: string
     channels: { id: string; name: string; type: number }[]
   }[]
+}
+
+/**
+ * Picks the owner of a new guild and makes sure the user exists.
+ * @param db - Database
+ * @param guild - Guild to set up
+ * @param botId - User ID of the bot
+ * @returns User ID of the owner
+ */
+function resolveOwner(
+  db: Database,
+  guild: SetupGuildRequest,
+  botId: string
+): string {
+  const ownerId =
+    guild.owner_id ??
+    (guild.bot_permissions === undefined ? botId : generateSnowflake())
+  db.prepare(
+    `INSERT OR IGNORE INTO users (id, username, discriminator, bot)
+     VALUES (?, 'GuildOwner', '0', 0)`
+  ).run(ownerId)
+  return ownerId
+}
+
+/**
+ * Gives a bot the managed role it gets when it is added to a guild.
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param bot - The bot
+ * @param permissions - Permissions of the role
+ */
+function addBotRole(
+  db: Database,
+  guildId: string,
+  bot: { id: string; username: string },
+  permissions: string | number
+): void {
+  const role = createRole(db, {
+    roleId: generateSnowflake(),
+    guildId,
+    name: bot.username,
+    permissions,
+    botId: bot.id,
+  })
+  db.prepare(
+    'INSERT INTO member_roles (guild_id, user_id, role_id) VALUES (?, ?, ?)'
+  ).run(guildId, bot.id, role.id)
 }
 
 /**
@@ -107,6 +165,7 @@ export function setupTestEnvironment(
     const guildRequests = request.guilds ?? []
     for (const guildReq of guildRequests) {
       const guildId = guildReq.id ?? generateSnowflake()
+      const ownerId = resolveOwner(db, guildReq, userId)
 
       // Create the guild (if the same ID still exists, overwrite its contents and reuse it = idempotent)
       db.prepare(
@@ -115,7 +174,7 @@ export function setupTestEnvironment(
            name = excluded.name,
            owner_id = excluded.owner_id,
            bot_token = excluded.bot_token`
-      ).run(guildId, guildReq.name, userId, request.token)
+      ).run(guildId, guildReq.name, ownerId, request.token)
 
       pendingEvents.push(() => {
         // The guild row was just inserted/updated above within this same
@@ -134,17 +193,28 @@ export function setupTestEnvironment(
       // The @everyone role ID is identical to the guild ID
       db.prepare(
         `INSERT OR IGNORE INTO roles (id, guild_id, name, permissions, position, color, hoist, mentionable)
-         VALUES (?, ?, '@everyone', '1071698660929', 0, 0, 0, 0)`
-      ).run(guildId, guildId)
+         VALUES (?, ?, '@everyone', ?, 0, 0, 0, 0)`
+      ).run(guildId, guildId, DEFAULT_EVERYONE_PERMISSIONS)
 
-      // Register the bot as a member of the guild it owns. On real Discord, a
+      // Register the owner and the bot as members of the guild. On real Discord, a
       // bot present in a guild always shows up in that guild's member list;
       // without this row, GET/PATCH/PUT/DELETE /guilds/{id}/members/{bot_id}*
       // 404 for the bot itself, breaking any client library flow that
       // manages the bot's own guild member (e.g. self role assignment).
-      db.prepare(
-        'INSERT OR IGNORE INTO guild_members (guild_id, user_id) VALUES (?, ?)'
-      ).run(guildId, userId)
+      const memberIds = new Set([ownerId, userId])
+      for (const memberId of memberIds) {
+        db.prepare(
+          'INSERT OR IGNORE INTO guild_members (guild_id, user_id) VALUES (?, ?)'
+        ).run(guildId, memberId)
+      }
+      if (guildReq.bot_permissions !== undefined) {
+        addBotRole(
+          db,
+          guildId,
+          { id: userId, username },
+          guildReq.bot_permissions
+        )
+      }
 
       pendingEvents.push(() => {
         gatewayBus.emit('guild.member.add', {
@@ -182,6 +252,7 @@ export function setupTestEnvironment(
       guildsResponse.push({
         id: guildId,
         name: guildReq.name,
+        owner_id: ownerId,
         channels: channelsResponse,
       })
     }

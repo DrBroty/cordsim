@@ -62,6 +62,8 @@ describe('live Gateway events', () => {
         { content: 'spam' },
         aliceId
       )
+      await scenario.grant(bobId, 'BanMembers')
+      await client.take()
       const { status } = await scenario.rest(
         'PUT',
         `${GUILD}/bans/${aliceId}`,
@@ -284,6 +286,8 @@ describe('live Gateway events', () => {
       const first = await create(path, { content: 'one' }, aliceId)
       const second = await create(path, { content: 'two' }, aliceId)
       const third = await create(path, { content: 'three' }, aliceId)
+      await scenario.grant(bobId, 'ManageMessages')
+      await client.take()
       await scenario.rest('DELETE', `${path}/${first}`)
       expect(await client.takeNames()).toEqual(['MESSAGE_DELETE'])
       await scenario.rest('DELETE', `${path}/${second}`, undefined, {
@@ -360,7 +364,9 @@ describe('live Gateway events', () => {
         'a timeout',
         (rest) =>
           rest('PATCH', `${GUILD}/members/${bobId}`, {
-            communication_disabled_until: '2099-01-01T00:00:00.000Z',
+            communication_disabled_until: new Date(
+              Date.now() + 60_000
+            ).toISOString(),
           }),
         ['GUILD_MEMBER_UPDATE', AUDIT],
       ],

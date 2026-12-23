@@ -10,9 +10,17 @@ import type { Database } from '../db'
 import { getChannelOverwrites, type ChannelOverwriteObject } from './channels'
 
 const ADMINISTRATOR = 1n << 3n
+/** What timed out members can still do: view channels and read their history */
+const TIMED_OUT_PERMISSIONS = (1n << 10n) | (1n << 16n)
 
 /** Every defined permission bit; returned for owners and administrators. */
 export const ALL_PERMISSIONS = (1n << 64n) - 1n
+
+/**
+ * Permissions @everyone has in a new guild: everything that lets regular
+ * members talk, react and take part in voice channels.
+ */
+export const DEFAULT_EVERYONE_PERMISSIONS = '1799872721702465'
 
 /** Overwrite target type for a member (0 is a role) */
 const OVERWRITE_TYPE_MEMBER = 1
@@ -69,6 +77,31 @@ function applyOverwrite(base: bigint, allow: bigint, deny: bigint): bigint {
 }
 
 /**
+ * Takes away the permissions a timed out member temporarily loses. The owner
+ * and administrators are not affected by timeouts.
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param userId - Member user ID
+ * @param permissions - The member's regular permissions
+ * @returns The permissions that currently apply
+ */
+function applyTimeout(
+  db: Database,
+  guildId: string,
+  userId: string,
+  permissions: bigint
+): bigint {
+  const row = db
+    .prepare(
+      'SELECT communication_disabled_until AS until FROM guild_members WHERE guild_id = ? AND user_id = ?'
+    )
+    .get(guildId, userId) as { until: string | null } | undefined
+  return row?.until && Date.parse(row.until) > Date.now()
+    ? permissions & TIMED_OUT_PERMISSIONS
+    : permissions
+}
+
+/**
  * Computes a member's guild-level permissions.
  * @param db - Database
  * @param guildId - Guild ID
@@ -94,7 +127,9 @@ export function getGuildMemberPermissions(
   for (const roleId of readMemberRoleIds(db, guildId, userId)) {
     base |= readRolePermissions(db, guildId, roleId) ?? 0n
   }
-  return base & ADMINISTRATOR ? ALL_PERMISSIONS : base
+  return base & ADMINISTRATOR
+    ? ALL_PERMISSIONS
+    : applyTimeout(db, guildId, userId, base)
 }
 
 /**
@@ -207,15 +242,15 @@ export function getChannelMemberPermissions(
   userId: string
 ): bigint | null {
   const base = getGuildMemberPermissions(db, guildId, userId)
-  return base === null || base === ALL_PERMISSIONS
-    ? base
-    : applyChannelOverwrites(
-        base,
-        getChannelOverwrites(db, resolvePermissionChannelId(db, channelId)),
-        guildId,
-        new Set(readMemberRoleIds(db, guildId, userId)),
-        userId
-      )
+  if (base === null || base === ALL_PERMISSIONS) return base
+  const permissions = applyChannelOverwrites(
+    base,
+    getChannelOverwrites(db, resolvePermissionChannelId(db, channelId)),
+    guildId,
+    new Set(readMemberRoleIds(db, guildId, userId)),
+    userId
+  )
+  return applyTimeout(db, guildId, userId, permissions)
 }
 
 /**

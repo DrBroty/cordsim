@@ -20,6 +20,10 @@ export interface Config {
   logLevel: 'debug' | 'info' | 'warn' | 'error'
   /** When true, any token is allowed */
   disableAuth: boolean
+  /** When false, the acting user's permissions are not checked */
+  enforcePermissions: boolean
+  /** When true, requests above Discord's rate limits are rejected */
+  rateLimit: boolean
   /** Artificial latency added to all responses (ms) */
   latencyMs: number
   /** Path to a JSON file loaded automatically at startup */
@@ -58,6 +62,8 @@ export function loadConfig(): Config {
     baseUrl: process.env.BASE_URL ?? 'http://localhost:3000',
     logLevel: isValidLogLevel(logLevel) ? logLevel : 'info',
     disableAuth: process.env.DISABLE_AUTH === 'true',
+    enforcePermissions: process.env.ENFORCE_PERMISSIONS !== 'false',
+    rateLimit: process.env.RATE_LIMIT === 'true',
     latencyMs: Number.isNaN(latencyMs) ? 0 : latencyMs,
     seedFile: process.env.SEED_FILE,
     interactionTimeoutMs:

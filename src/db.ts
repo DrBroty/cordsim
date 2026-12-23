@@ -115,7 +115,9 @@ function migrateMessagesColumns(db: Database): void {
  * @param db - Database instance
  */
 function migrateGuildColumns(db: Database): void {
-  const columnsOf = (table: 'guilds' | 'guild_members'): Set<string> =>
+  const columnsOf = (
+    table: 'guilds' | 'guild_members' | 'roles'
+  ): Set<string> =>
     new Set(
       (
         db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]
@@ -123,6 +125,9 @@ function migrateGuildColumns(db: Database): void {
     )
   if (!columnsOf('guilds').has('bot_left')) {
     db.exec('ALTER TABLE guilds ADD COLUMN bot_left INTEGER NOT NULL DEFAULT 0')
+  }
+  if (!columnsOf('roles').has('bot_id')) {
+    db.exec('ALTER TABLE roles ADD COLUMN bot_id TEXT')
   }
   if (!columnsOf('guild_members').has('communication_disabled_until')) {
     db.exec(
@@ -305,6 +310,7 @@ export function initializeDatabase(dbPath: string): Database {
       permissions TEXT NOT NULL DEFAULT '0',
       managed     INTEGER NOT NULL DEFAULT 0,
       mentionable INTEGER NOT NULL DEFAULT 0,
+      bot_id      TEXT,
       created_at  TEXT NOT NULL DEFAULT (datetime('now'))
     );
 

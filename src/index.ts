@@ -28,6 +28,8 @@ if (config.seedFile) {
         guilds?: {
           id?: string
           name: string
+          owner_id?: string
+          bot_permissions?: string
           channels?: { id?: string; name: string; type?: number }[]
         }[]
       }[]
