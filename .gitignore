@@ -3,6 +3,8 @@ dist/
 *.db
 *.db-wal
 *.db-shm
+# Redis dumps written by a local redis-server started in this directory
+*.rdb
 /data/
 .env
 .env.local

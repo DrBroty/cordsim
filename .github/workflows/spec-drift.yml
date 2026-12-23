@@ -6,7 +6,11 @@
 # found. The issue lists a detailed field-level diff for Cordsim-implemented
 # endpoints and a count-summary for others.
 #
-# Human workflow after an issue is created:
+# The report is always written to the job summary as well. If GitHub Issues are
+# disabled for the repository, no issue can be opened; the run then fails with a
+# pointer to the summary, so drift still triggers a notification.
+#
+# Human workflow after drift is reported:
 #   1. Pull the latest master.
 #   2. Create a branch: git checkout -b fix/spec-drift-YYYY-MM-DD
 #   3. Update the snapshot: pnpm spec:update
@@ -69,6 +73,28 @@ jobs:
             echo "SPEC_DIFF_EOF"
             echo "changed=$( [ $EXIT_CODE -eq 1 ] && echo 'true' || echo 'false' )"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Write report to job summary
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          # Passed via env so that the report is treated as inert data.
+          REPORT: ${{ steps.diff.outputs.report }}
+        run: printf '%s\n' "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check whether issues are enabled
+        if: steps.diff.outputs.changed == 'true'
+        id: issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ENABLED=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.has_issues')
+          echo "enabled=$ENABLED" >> "$GITHUB_OUTPUT"
+
+      - name: Fail on drift (issues are disabled)
+        if: steps.diff.outputs.changed == 'true' && steps.issues.outputs.enabled != 'true'
+        run: |
+          echo "::error title=Discord API spec drift detected::Issues are disabled, so no issue was opened. See the job summary for the report, then run 'pnpm spec:update' on a new branch."
+          exit 1
 
       - name: Ensure spec-drift label exists
         if: steps.diff.outputs.changed == 'true'

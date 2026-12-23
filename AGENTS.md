@@ -192,7 +192,7 @@ when the real API diverges from the mock.
 | `spec/enum-noise.ts` | Fields the mock hardcodes, so a pure enum-choice-count *increase* is not drift (`reason` required); removals and type-shape changes are still reported |
 | `scripts/spec-fetch.ts` / `scripts/spec-diff.ts` | Fetch upstream / diff snapshot vs upstream |
 | `src/spec-contract.test.ts` | Ajv contract tests against the snapshot |
-| `.github/workflows/spec-drift.yml` | Weekly cron + `workflow_dispatch`; opens a `spec-drift` issue on drift |
+| `.github/workflows/spec-drift.yml` | Weekly cron + `workflow_dispatch`; opens a `spec-drift` issue on drift (report also in the job summary; if issues are disabled, the run fails instead) |
 
 **Update workflow**: the weekly job opens a `spec-drift` issue → branch from
 `master` → `pnpm spec:update` → `pnpm test` (contract tests fail for stale mock
