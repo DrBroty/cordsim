@@ -12,6 +12,9 @@
 // Used for compile-time type drift detection.
 import type { RESTGetAPISoundboardDefaultSoundsResult } from 'discord-api-types/v10'
 import type { Database } from '../db'
+import { emitDispatch } from '../gateway/bus'
+import { getGuildSoundboardSound } from './guild-advanced'
+import { listGuildVoiceStates } from './voice-states'
 import { generateSnowflake } from '../snowflake'
 
 /**
@@ -37,7 +40,47 @@ function ensurePlaybackTable(db: Database): void {
   `)
 }
 
-/** Records a local soundboard playback audit entry. */
+/**
+ * Tells everybody connected to a voice channel about a played sound.
+ * @param db - Database
+ * @param channelId - Voice channel ID
+ * @param userId - User who played the sound
+ * @param soundId - Sound ID
+ * @param sourceGuildId - Guild the sound belongs to, if not the channel's
+ */
+function announcePlayback(
+  db: Database,
+  channelId: string,
+  userId: string,
+  soundId: string,
+  sourceGuildId: string | null
+): void {
+  const channel = db
+    .prepare('SELECT guild_id FROM channels WHERE id = ?')
+    .get(channelId) as { guild_id: string } | undefined
+  if (!channel) return
+  const guildId = channel.guild_id
+  const sound = getGuildSoundboardSound(db, sourceGuildId ?? guildId, soundId)
+  emitDispatch({
+    event: 'VOICE_CHANNEL_EFFECT_SEND',
+    guildId,
+    recipients: listGuildVoiceStates(db, guildId)
+      .filter((state) => state.channel_id === channelId)
+      .map((state) => state.user_id),
+    data: {
+      channel_id: channelId,
+      guild_id: guildId,
+      user_id: userId,
+      emoji: sound && { id: sound.emoji_id, name: sound.emoji_name },
+      animation_type: 1,
+      animation_id: 0,
+      sound_id: soundId,
+      sound_volume: sound?.volume ?? 1,
+    },
+  })
+}
+
+/** Plays a soundboard sound: records and announces it. */
 export function recordSoundboardPlayback(
   db: Database,
   channelId: string,
@@ -51,6 +94,7 @@ export function recordSoundboardPlayback(
        (id, channel_id, user_id, sound_id, source_guild_id)
      VALUES (?, ?, ?, ?, ?)`
   ).run(generateSnowflake(), channelId, userId, soundId, sourceGuildId)
+  announcePlayback(db, channelId, userId, soundId, sourceGuildId)
 }
 
 /** Returns the number of locally recorded playbacks for a channel. */

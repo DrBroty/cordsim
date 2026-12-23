@@ -11,6 +11,7 @@ export const DiscordErrorCode = {
   // 10xxx — Unknown resource
   UNKNOWN_CHANNEL: 10_003,
   UNKNOWN_GUILD: 10_004,
+  UNKNOWN_INTEGRATION: 10_005,
   UNKNOWN_MEMBER: 10_007,
   UNKNOWN_MESSAGE: 10_008,
   UNKNOWN_INVITE: 10_006,
@@ -48,6 +49,8 @@ export const DiscordErrorCode = {
   FILE_TOO_LARGE: 50_045,
   // 160xxx — Threads
   THREAD_ALREADY_CREATED: 160_004,
+  // 200xxx — Auto Moderation
+  BLOCKED_BY_AUTO_MODERATION: 200_000,
 } as const
 
 /** Error response type */
@@ -102,6 +105,7 @@ export function validationError(
 export const ERROR_MESSAGES = {
   [DiscordErrorCode.UNKNOWN_CHANNEL]: 'Unknown Channel',
   [DiscordErrorCode.UNKNOWN_GUILD]: 'Unknown Guild',
+  [DiscordErrorCode.UNKNOWN_INTEGRATION]: 'Unknown Integration',
   [DiscordErrorCode.UNKNOWN_MEMBER]: 'Unknown Member',
   [DiscordErrorCode.UNKNOWN_MESSAGE]: 'Unknown Message',
   [DiscordErrorCode.UNKNOWN_INVITE]: 'Unknown Invite',
@@ -114,7 +118,7 @@ export const ERROR_MESSAGES = {
   [DiscordErrorCode.UNKNOWN_APPLICATION_COMMAND]: 'Unknown Application Command',
   [DiscordErrorCode.UNKNOWN_BAN]: 'Unknown Ban',
   [DiscordErrorCode.MAX_PINS_REACHED]:
-    'Maximum number of pins reached for the channel (50)',
+    'Maximum number of pins reached for the channel (250)',
   [DiscordErrorCode.MAX_ROLES_REACHED]:
     'Maximum number of guild roles reached (250)',
   [DiscordErrorCode.MAX_WEBHOOKS_REACHED]:

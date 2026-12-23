@@ -12,13 +12,14 @@ It lets you automate testing of bots and apps without connecting to the real Dis
 - Guild / channel / member / role operations
 - OAuth2 flows (Authorization Code / Client Credentials)
 - File attachments
-- Gateway (WebSocket): Identify / Heartbeat / Resume, and Dispatch events for
-  messages, reactions, guilds, channels, members, and roles
+- Audit log entries and AutoMod rules that act on what users write
+- Gateway (WebSocket): Identify / Heartbeat / Resume, sharding, client commands,
+  and Dispatch events for everything a request changes
 
 **What it cannot do:**
 
-- Voice / video
-- Sharding, ETF/zlib compression, privileged intents
+- Voice / video connections (voice _states_ work, see [test-api.md](./test-api.md))
+- ETF/zlib compression
 
 ---
 
@@ -224,6 +225,18 @@ ws.on('message', (raw) => {
   console.log(payload)
 })
 ```
+
+Which events a bot receives follows Discord's rules:
+
+- **Intents**: `GUILD_MESSAGES` for guild messages, `GUILD_VOICE_STATES` for voice
+  states and so on. Without `MESSAGE_CONTENT`, the content of messages the bot
+  neither wrote nor is mentioned in arrives empty.
+- **Permissions**: messages, reactions and threads only reach bots that can view
+  the channel. Ban events need `BAN_MEMBERS` or `VIEW_AUDIT_LOG`,
+  `GUILD_AUDIT_LOG_ENTRY_CREATE` needs `VIEW_AUDIT_LOG`. The bot created via
+  `/_test/setup` owns its guilds and may do everything.
+- **Shards**: with `shard: [id, count]` in IDENTIFY, a connection only receives
+  its own guilds. Direct messages go to shard 0.
 
 ---
 

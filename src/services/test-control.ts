@@ -4,6 +4,7 @@
  * Handles test environment setup and reset.
  */
 
+import { saveModerated } from './auto-moderation-engine'
 import { randomBytes } from 'node:crypto'
 import type { Database } from '../db'
 import { generateSnowflake } from '../snowflake'
@@ -368,14 +369,14 @@ export interface InjectTestMessageRequest {
  * @param request - Message injection request
  * @param baseUrl - Base URL (for attachment URL generation)
  * @returns Created message object, or an error code when the channel or
- * author is unknown
+ * author is unknown or Auto Moderation blocked the message
  */
 export function injectTestMessage(
   db: Database,
   channelId: string,
   request: InjectTestMessageRequest,
   baseUrl: string
-): MessageObject | 'UNKNOWN_CHANNEL' | 'UNKNOWN_USER' {
+): MessageObject | 'UNKNOWN_CHANNEL' | 'UNKNOWN_USER' | 'BLOCKED' {
   const channel = getChannel(db, channelId)
   if (!channel) return 'UNKNOWN_CHANNEL'
 
@@ -391,19 +392,25 @@ export function injectTestMessage(
     ).run(guildId, request.author.id)
   }
 
-  return createMessage(
+  const result = saveModerated(
     db,
-    {
-      channelId,
-      authorId: request.author.id,
-      // Neither a real bot token nor the webhook sentinel value, so this
-      // message resolves to a plain, non-bot, non-webhook author.
-      authorToken: '',
-      messageId: generateSnowflake(),
-      content: request.content,
-    },
-    baseUrl
+    { channelId, userId: request.author.id, content: request.content },
+    () =>
+      createMessage(
+        db,
+        {
+          channelId,
+          authorId: request.author.id,
+          // Neither a real bot token nor the webhook sentinel value, so this
+          // message resolves to a plain, non-bot, non-webhook author.
+          authorToken: '',
+          messageId: generateSnowflake(),
+          content: request.content,
+        },
+        baseUrl
+      )
   )
+  return result.ok ? result.message : 'BLOCKED'
 }
 
 /** Request body accepted by POST /_test/interactions */

@@ -8,7 +8,7 @@ import { maxLengthError, requiredError, type ValidationErrors } from './common'
 
 /** Message creation request type */
 export interface MessageCreatePayload {
-  content?: string
+  content?: string | null
   tts?: boolean
   /** Discord clients may send null (e.g. discordgo). null is treated the same as an empty array */
   embeds?: EmbedPayload[] | null

@@ -291,7 +291,10 @@ describe('real HTTP contract fixture', () => {
       }
     }
 
-    expect(acceptedWithoutMutation).toEqual([])
+    // Adding somebody who already is a member changes nothing by design.
+    expect(acceptedWithoutMutation).toEqual([
+      'PUT /guilds/{guild_id}/members/{user_id} 204',
+    ])
   }, 120_000)
 
   it('executes every declared success branch through the real server', async () => {

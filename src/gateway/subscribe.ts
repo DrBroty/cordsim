@@ -1,242 +1,268 @@
-import { GatewayIntentBits } from 'discord-api-types/v10'
-import { gatewayBus } from './bus'
-import { broadcastToAll, broadcastToBot } from './dispatch'
+import type { Database } from '../db'
+import { gatewayBus, type GatewayBusEvents, type GatewayDispatch } from './bus'
+import {
+  deliverDispatch,
+  isOnShard,
+  MOCK_BOT_ID,
+  syncChannelVisibility,
+} from './deliver'
+import { sendDispatch } from './dispatch'
+import { buildGuildCreateFor } from './guild-create'
+import { hasIntent } from './intents'
+import { GATEWAY_EVENT_RULES } from './events'
+import { isBotInGuild } from '../services/guild-access'
 import type { SessionManager } from './session'
+
+/**
+ * Gets the guild a channel belongs to.
+ * @param channel - Channel object
+ * @returns The guild ID, or undefined for DM channels
+ */
+function guildIdOf(channel: Record<string, unknown>): string | undefined {
+  return typeof channel.guild_id === 'string' ? channel.guild_id : undefined
+}
+
+/**
+ * Adds what message events carry on top of the message object. Libraries
+ * (e.g. JDA) rely on `guild_id` and the author's `member` object to route
+ * the event and to build the author's member.
+ * @param payload - Message event from the bus
+ * @returns The event data
+ */
+function toMessageEventData(
+  payload: GatewayBusEvents['message.create' | 'message.update']
+): Record<string, unknown> {
+  return {
+    ...payload.message,
+    ...(payload.guildId && { guild_id: payload.guildId }),
+    ...(payload.member && { member: payload.member }),
+  }
+}
 
 /**
  * Subscribes to resource-change events on gatewayBus and registers listeners
  * that forward them as Dispatch events to connected Gateway sessions.
  * @param manager - Session manager
+ * @param db - Database used to check guild membership and permissions.
+ * Without one, sessions are only filtered by their intents.
  * @returns A function that unregisters all registered listeners (mainly for
  * tests)
  */
 export function registerGatewaySubscriptions(
-  manager: SessionManager
+  manager: SessionManager,
+  db?: Database
 ): () => void {
-  const onMessageCreate: Parameters<
-    typeof gatewayBus.on<'message.create'>
-  >[1] = (payload) => {
-    broadcastToAll(
-      manager,
-      'MESSAGE_CREATE',
-      // Real Discord's MESSAGE_CREATE dispatch adds `guild_id` and the
-      // author's `member` object on top of the base Message object for
-      // guild channels; libraries (e.g. JDA) rely on both to route the
-      // event and build the message's author Member.
-      {
-        ...payload.message,
-        ...(payload.guildId && { guild_id: payload.guildId }),
-        ...(payload.member && { member: payload.member }),
-      },
-      GatewayIntentBits.GuildMessages
-    )
+  /**
+   * Delivers an event to the sessions that may receive it.
+   * @param dispatch - The event
+   */
+  const deliver = (dispatch: GatewayDispatch): void => {
+    deliverDispatch(manager, db, dispatch)
   }
-  const onMessageUpdate: Parameters<
-    typeof gatewayBus.on<'message.update'>
-  >[1] = (payload) => {
-    broadcastToAll(
-      manager,
-      'MESSAGE_UPDATE',
-      {
-        ...payload.message,
-        ...(payload.guildId && { guild_id: payload.guildId }),
-        ...(payload.member && { member: payload.member }),
-      },
-      GatewayIntentBits.GuildMessages
-    )
-  }
-  const onMessageDelete: Parameters<
-    typeof gatewayBus.on<'message.delete'>
-  >[1] = (payload) => {
-    broadcastToAll(
-      manager,
-      'MESSAGE_DELETE',
-      {
-        id: payload.messageId,
-        channel_id: payload.channelId,
-        guild_id: payload.guildId,
-      },
-      GatewayIntentBits.GuildMessages
-    )
-  }
-  const onReactionAdd: Parameters<
-    typeof gatewayBus.on<'message.reaction.add'>
-  >[1] = (payload) => {
-    broadcastToAll(
-      manager,
-      'MESSAGE_REACTION_ADD',
-      {
-        user_id: payload.userId,
-        channel_id: payload.channelId,
-        message_id: payload.messageId,
-        guild_id: payload.guildId,
-        emoji: payload.emoji,
-      },
-      GatewayIntentBits.GuildMessageReactions
-    )
-  }
-  const onReactionRemove: Parameters<
-    typeof gatewayBus.on<'message.reaction.remove'>
-  >[1] = (payload) => {
-    broadcastToAll(
-      manager,
-      'MESSAGE_REACTION_REMOVE',
-      {
-        user_id: payload.userId,
-        channel_id: payload.channelId,
-        message_id: payload.messageId,
-        guild_id: payload.guildId,
-        emoji: payload.emoji,
-      },
-      GatewayIntentBits.GuildMessageReactions
-    )
-  }
-  const onGuildCreate: Parameters<typeof gatewayBus.on<'guild.create'>>[1] = (
-    payload
-  ) => {
-    broadcastToAll(
-      manager,
-      'GUILD_CREATE',
-      payload.guild,
-      GatewayIntentBits.Guilds
-    )
-  }
-  const onChannelCreate: Parameters<
-    typeof gatewayBus.on<'channel.create'>
-  >[1] = (payload) => {
-    broadcastToAll(
-      manager,
-      'CHANNEL_CREATE',
-      payload.channel,
-      GatewayIntentBits.Guilds
-    )
-  }
-  const onChannelUpdate: Parameters<
-    typeof gatewayBus.on<'channel.update'>
-  >[1] = (payload) => {
-    broadcastToAll(
-      manager,
-      'CHANNEL_UPDATE',
-      payload.channel,
-      GatewayIntentBits.Guilds
-    )
-  }
-  const onChannelDelete: Parameters<
-    typeof gatewayBus.on<'channel.delete'>
-  >[1] = (payload) => {
-    broadcastToAll(
-      manager,
-      'CHANNEL_DELETE',
-      payload.channel,
-      GatewayIntentBits.Guilds
-    )
-  }
-  const onGuildMemberAdd: Parameters<
-    typeof gatewayBus.on<'guild.member.add'>
-  >[1] = (payload) => {
-    broadcastToAll(
-      manager,
-      'GUILD_MEMBER_ADD',
-      { ...payload.member, guild_id: payload.guildId },
-      GatewayIntentBits.GuildMembers
-    )
-  }
-  const onGuildMemberUpdate: Parameters<
-    typeof gatewayBus.on<'guild.member.update'>
-  >[1] = (payload) => {
-    broadcastToAll(
-      manager,
-      'GUILD_MEMBER_UPDATE',
-      { ...payload.member, guild_id: payload.guildId },
-      GatewayIntentBits.GuildMembers
-    )
-  }
-  const onGuildMemberRemove: Parameters<
-    typeof gatewayBus.on<'guild.member.remove'>
-  >[1] = (payload) => {
-    broadcastToAll(
-      manager,
-      'GUILD_MEMBER_REMOVE',
-      { guild_id: payload.guildId, user: payload.user },
-      GatewayIntentBits.GuildMembers
-    )
-  }
-  const onGuildRoleCreate: Parameters<
-    typeof gatewayBus.on<'guild.role.create'>
-  >[1] = (payload) => {
-    broadcastToAll(
-      manager,
-      'GUILD_ROLE_CREATE',
-      { guild_id: payload.guildId, role: payload.role },
-      GatewayIntentBits.Guilds
-    )
-  }
-  const onGuildRoleUpdate: Parameters<
-    typeof gatewayBus.on<'guild.role.update'>
-  >[1] = (payload) => {
-    broadcastToAll(
-      manager,
-      'GUILD_ROLE_UPDATE',
-      { guild_id: payload.guildId, role: payload.role },
-      GatewayIntentBits.Guilds
-    )
-  }
-  const onGuildRoleDelete: Parameters<
-    typeof gatewayBus.on<'guild.role.delete'>
-  >[1] = (payload) => {
-    broadcastToAll(
-      manager,
-      'GUILD_ROLE_DELETE',
-      { guild_id: payload.guildId, role_id: payload.roleId },
-      GatewayIntentBits.Guilds
-    )
-  }
-  const onInteractionCreate: Parameters<
-    typeof gatewayBus.on<'interaction.create'>
-  >[1] = (payload) => {
-    // INTERACTION_CREATE is not gated by any Gateway intent (Discord spec):
-    // requiredIntent is intentionally omitted here.
-    broadcastToBot(
-      manager,
-      payload.applicationId,
-      'INTERACTION_CREATE',
-      payload.interaction
-    )
+  /**
+   * Announces channels that became viewable through a permission change.
+   * @param guildId - Guild whose permissions changed
+   * @param announcedChannelId - Channel whose update was already sent
+   */
+  const syncVisibility = (
+    guildId: string | undefined,
+    announcedChannelId?: string
+  ): void => {
+    if (db && guildId !== undefined) {
+      syncChannelVisibility(manager, db, guildId, announcedChannelId)
+    }
   }
 
-  gatewayBus.on('message.create', onMessageCreate)
-  gatewayBus.on('message.update', onMessageUpdate)
-  gatewayBus.on('message.delete', onMessageDelete)
-  gatewayBus.on('message.reaction.add', onReactionAdd)
-  gatewayBus.on('message.reaction.remove', onReactionRemove)
-  gatewayBus.on('guild.create', onGuildCreate)
-  gatewayBus.on('channel.create', onChannelCreate)
-  gatewayBus.on('channel.update', onChannelUpdate)
-  gatewayBus.on('channel.delete', onChannelDelete)
-  gatewayBus.on('guild.member.add', onGuildMemberAdd)
-  gatewayBus.on('guild.member.update', onGuildMemberUpdate)
-  gatewayBus.on('guild.member.remove', onGuildMemberRemove)
-  gatewayBus.on('guild.role.create', onGuildRoleCreate)
-  gatewayBus.on('guild.role.update', onGuildRoleUpdate)
-  gatewayBus.on('guild.role.delete', onGuildRoleDelete)
-  gatewayBus.on('interaction.create', onInteractionCreate)
+  const listeners: {
+    [K in keyof GatewayBusEvents]: (payload: GatewayBusEvents[K]) => void
+  } = {
+    'message.create': (payload) => {
+      deliver({
+        event: 'MESSAGE_CREATE',
+        guildId: payload.guildId,
+        channelId: payload.channelId,
+        data: toMessageEventData(payload),
+      })
+    },
+    'message.update': (payload) => {
+      deliver({
+        event: 'MESSAGE_UPDATE',
+        guildId: payload.guildId,
+        channelId: payload.channelId,
+        data: toMessageEventData(payload),
+      })
+    },
+    'message.delete': ({ guildId, channelId, messageId }) => {
+      deliver({
+        event: 'MESSAGE_DELETE',
+        guildId,
+        channelId,
+        data: { id: messageId, channel_id: channelId, guild_id: guildId },
+      })
+    },
+    'message.reaction.add': (payload) => {
+      deliver({
+        event: 'MESSAGE_REACTION_ADD',
+        guildId: payload.guildId,
+        channelId: payload.channelId,
+        data: {
+          user_id: payload.userId,
+          channel_id: payload.channelId,
+          message_id: payload.messageId,
+          guild_id: payload.guildId,
+          ...(payload.member && { member: payload.member }),
+          emoji: payload.emoji,
+          ...(payload.messageAuthorId && {
+            message_author_id: payload.messageAuthorId,
+          }),
+          burst: false,
+          type: 0,
+        },
+      })
+    },
+    'message.reaction.remove': (payload) => {
+      deliver({
+        event: 'MESSAGE_REACTION_REMOVE',
+        guildId: payload.guildId,
+        channelId: payload.channelId,
+        data: {
+          user_id: payload.userId,
+          channel_id: payload.channelId,
+          message_id: payload.messageId,
+          guild_id: payload.guildId,
+          emoji: payload.emoji,
+          burst: false,
+          type: 0,
+        },
+      })
+    },
+    'guild.create': ({ guild }) => {
+      const guildId = guild.id as string
+      if (!db) {
+        deliver({ event: 'GUILD_CREATE', guildId, data: guild })
+        return
+      }
+      // Every bot sees its own version of the guild, so the shared snapshot
+      // is replaced per session.
+      for (const session of manager.getAll()) {
+        if (
+          !hasIntent(
+            session.intents,
+            GATEWAY_EVENT_RULES.GUILD_CREATE.guildIntent ?? 0
+          ) ||
+          !isOnShard(session.shard, guildId) ||
+          (session.botId !== MOCK_BOT_ID &&
+            !isBotInGuild(db, guildId, session.botId))
+        ) {
+          continue
+        }
+        const data = buildGuildCreateFor(db, session, guildId)
+        if (data) sendDispatch(manager, session, 'GUILD_CREATE', data)
+      }
+    },
+    'channel.create': ({ channel }) => {
+      deliver({
+        event: 'CHANNEL_CREATE',
+        guildId: guildIdOf(channel),
+        channelId: channel.id as string,
+        data: channel,
+      })
+    },
+    'channel.update': ({ channel }) => {
+      const guildId = guildIdOf(channel)
+      deliver({
+        event: 'CHANNEL_UPDATE',
+        guildId,
+        channelId: channel.id as string,
+        data: channel,
+      })
+      syncVisibility(guildId, channel.id as string)
+    },
+    'channel.delete': ({ channel }) => {
+      deliver({
+        event: 'CHANNEL_DELETE',
+        guildId: guildIdOf(channel),
+        channelId: channel.id as string,
+        data: channel,
+      })
+      for (const session of manager.getAll()) {
+        session.obfuscatedChannels.delete(channel.id as string)
+      }
+    },
+    'guild.member.add': ({ guildId, member }) => {
+      deliver({
+        event: 'GUILD_MEMBER_ADD',
+        guildId,
+        data: { ...member, guild_id: guildId },
+      })
+    },
+    'guild.member.update': ({ guildId, member }) => {
+      deliver({
+        event: 'GUILD_MEMBER_UPDATE',
+        guildId,
+        data: { ...member, guild_id: guildId },
+      })
+      // Only a change to a bot's own roles can affect what it sees.
+      const userId = (member.user as { id?: string } | undefined)?.id
+      if (userId !== undefined && manager.getByBotId(userId).length > 0) {
+        syncVisibility(guildId)
+      }
+    },
+    'guild.member.remove': ({ guildId, user }) => {
+      deliver({
+        event: 'GUILD_MEMBER_REMOVE',
+        guildId,
+        data: { guild_id: guildId, user },
+      })
+    },
+    'guild.role.create': ({ guildId, role }) => {
+      deliver({
+        event: 'GUILD_ROLE_CREATE',
+        guildId,
+        data: { guild_id: guildId, role },
+      })
+    },
+    'guild.role.update': ({ guildId, role }) => {
+      deliver({
+        event: 'GUILD_ROLE_UPDATE',
+        guildId,
+        data: { guild_id: guildId, role },
+      })
+      syncVisibility(guildId)
+    },
+    'guild.role.delete': ({ guildId, roleId }) => {
+      deliver({
+        event: 'GUILD_ROLE_DELETE',
+        guildId,
+        data: { guild_id: guildId, role_id: roleId },
+      })
+      syncVisibility(guildId)
+    },
+    'interaction.create': ({ applicationId, interaction }) => {
+      // Not gated by any Gateway intent (Discord spec). The interaction
+      // reaches its application even where the bot is not a guild member.
+      deliver({
+        event: 'INTERACTION_CREATE',
+        guildId: guildIdOf(interaction),
+        applicationId,
+        recipients: [applicationId],
+        data: interaction,
+      })
+    },
+    dispatch: (dispatch) => {
+      deliver(dispatch)
+      if (
+        dispatch.event === 'VOICE_STATE_UPDATE' &&
+        manager.getByBotId(dispatch.data.user_id as string).length > 0
+      ) {
+        syncVisibility(dispatch.guildId)
+      }
+    },
+  }
 
+  const names = Object.keys(listeners) as (keyof GatewayBusEvents)[]
+  for (const name of names) gatewayBus.on(name, listeners[name] as never)
   return () => {
-    gatewayBus.off('message.create', onMessageCreate)
-    gatewayBus.off('message.update', onMessageUpdate)
-    gatewayBus.off('message.delete', onMessageDelete)
-    gatewayBus.off('message.reaction.add', onReactionAdd)
-    gatewayBus.off('message.reaction.remove', onReactionRemove)
-    gatewayBus.off('guild.create', onGuildCreate)
-    gatewayBus.off('channel.create', onChannelCreate)
-    gatewayBus.off('channel.update', onChannelUpdate)
-    gatewayBus.off('channel.delete', onChannelDelete)
-    gatewayBus.off('guild.member.add', onGuildMemberAdd)
-    gatewayBus.off('guild.member.update', onGuildMemberUpdate)
-    gatewayBus.off('guild.member.remove', onGuildMemberRemove)
-    gatewayBus.off('guild.role.create', onGuildRoleCreate)
-    gatewayBus.off('guild.role.update', onGuildRoleUpdate)
-    gatewayBus.off('guild.role.delete', onGuildRoleDelete)
-    gatewayBus.off('interaction.create', onInteractionCreate)
+    for (const name of names) gatewayBus.off(name, listeners[name] as never)
   }
 }

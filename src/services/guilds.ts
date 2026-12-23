@@ -5,13 +5,27 @@
  * operations live in `guild-roles.ts` and `guild-members.ts`.
  */
 
+import {
+  AuditLogEvent,
+  // Used for compile-time type drift detection.
+  type GatewayGuildCreateDispatchData,
+} from 'discord-api-types/v10'
 import type { Database } from '../db'
-import { getGuildRoles, type RoleObject } from './guild-roles'
-import { getGuildChannels } from './channels'
-import { getGuildMembers } from './guild-members'
+import { emitDispatch } from '../gateway/bus'
 import { toDiscordTimestamp } from '../timestamp'
-// Used for compile-time type drift detection.
-import type { GatewayGuildCreateDispatchData } from 'discord-api-types/v10'
+import { diffChanges, recordAuditLog } from './audit-log'
+import { getGuildChannels, type ChannelObject } from './channels'
+import { getEffectiveGuildPermissions, getGuildIdsOfBot } from './guild-access'
+import {
+  listGuildScheduledEvents,
+  listGuildSoundboardSounds,
+  listGuildStickers,
+} from './guild-advanced'
+import { getGuildEmojis, type EmojiObject } from './guild-emojis'
+import { getGuildMembers, type GuildMemberObject } from './guild-members'
+import { getGuildRoles, type RoleObject } from './guild-roles'
+import { listStageInstances, type StageInstanceObject } from './stage-instances'
+import { listGuildVoiceStates, type VoiceStateObject } from './voice-states'
 
 /** Guild record type retrieved from the DB */
 interface GuildRow {
@@ -65,9 +79,9 @@ export interface GuildObject {
   premium_progress_bar_enabled: boolean
   nsfw: boolean
   nsfw_level: number
-  emojis: never[]
+  emojis: EmojiObject[]
   features: never[]
-  stickers: never[]
+  stickers: Record<string, unknown>[]
   incidents_data: null
   channels?: unknown[]
   approximate_member_count?: number
@@ -75,11 +89,11 @@ export interface GuildObject {
 
 /**
  * Converts a DB guild record into the API response format.
+ * @param db - Database
  * @param row - DB record
- * @param roles - Array of role objects
  * @returns Object for API responses
  */
-function toGuildObject(row: GuildRow, roles: RoleObject[]): GuildObject {
+function toGuildObject(db: Database, row: GuildRow): GuildObject {
   return {
     id: row.id,
     name: row.name,
@@ -99,7 +113,7 @@ function toGuildObject(row: GuildRow, roles: RoleObject[]): GuildObject {
     widget_enabled: false,
     widget_channel_id: null,
     verification_level: row.verification_level,
-    roles,
+    roles: getGuildRoles(db, row.id),
     default_message_notifications: row.default_message_notifications,
     mfa_level: 0,
     explicit_content_filter: row.explicit_content_filter,
@@ -117,9 +131,9 @@ function toGuildObject(row: GuildRow, roles: RoleObject[]): GuildObject {
     premium_progress_bar_enabled: false,
     nsfw: false,
     nsfw_level: 0,
-    emojis: [],
+    emojis: getGuildEmojis(db, row.id),
     features: [],
-    stickers: [],
+    stickers: listGuildStickers(db, row.id),
     incidents_data: null,
   }
 }
@@ -140,7 +154,7 @@ export function getGuild(
     GuildRow | undefined
   if (!row) return null
 
-  const guild = toGuildObject(row, getGuildRoles(db, guildId))
+  const guild = toGuildObject(db, row)
 
   if (withCounts) {
     const memberCount = (
@@ -154,9 +168,22 @@ export function getGuild(
   return guild
 }
 
+/** Guild settings that can be changed; also the ones the audit log reports */
+const UPDATABLE_GUILD_KEYS = [
+  'name',
+  'verification_level',
+  'default_message_notifications',
+  'explicit_content_filter',
+  'preferred_locale',
+] as const
+
 /** Guild update parameters */
 export interface GuildUpdateParams {
   name?: string
+  verification_level?: number | null
+  default_message_notifications?: number | null
+  explicit_content_filter?: number | null
+  preferred_locale?: string | null
 }
 
 /**
@@ -171,65 +198,117 @@ export function updateGuild(
   guildId: string,
   payload: GuildUpdateParams
 ): GuildObject | null {
-  const current = db
-    .prepare('SELECT * FROM guilds WHERE id = ?')
-    .get(guildId) as GuildRow | undefined
-  if (!current) return null
+  const before = getGuild(db, guildId)
+  if (!before) return null
 
-  if (payload.name !== undefined) {
-    db.prepare('UPDATE guilds SET name = ? WHERE id = ?').run(
-      payload.name,
-      guildId
-    )
+  // null resets a setting to its default.
+  const next = {
+    name: payload.name ?? before.name,
+    verification_level:
+      payload.verification_level === undefined
+        ? before.verification_level
+        : (payload.verification_level ?? 0),
+    default_message_notifications:
+      payload.default_message_notifications === undefined
+        ? before.default_message_notifications
+        : (payload.default_message_notifications ?? 0),
+    explicit_content_filter:
+      payload.explicit_content_filter === undefined
+        ? before.explicit_content_filter
+        : (payload.explicit_content_filter ?? 0),
+    preferred_locale:
+      payload.preferred_locale === undefined
+        ? before.preferred_locale
+        : (payload.preferred_locale ?? 'en-US'),
   }
+  const changes = diffChanges(UPDATABLE_GUILD_KEYS, before, next)
+  if (changes.length === 0) return before
 
-  return getGuild(db, guildId)
+  db.prepare(
+    `UPDATE guilds SET name = @name, verification_level = @verification_level,
+       default_message_notifications = @default_message_notifications,
+       explicit_content_filter = @explicit_content_filter,
+       preferred_locale = @preferred_locale
+     WHERE id = @id`
+  ).run({ ...next, id: guildId })
+  const updated = getGuild(db, guildId)
+  if (!updated) return null
+  emitDispatch({ event: 'GUILD_UPDATE', guildId, data: { ...updated } })
+  recordAuditLog(db, {
+    guildId,
+    actionType: AuditLogEvent.GuildUpdate,
+    targetId: guildId,
+    changes,
+  })
+  return updated
 }
 
 /**
- * Deletes a guild.
+ * Deletes a guild. Its bots are told with GUILD_DELETE.
  * @param db - Database
  * @param guildId - Guild ID
  * @returns true on successful deletion
  */
 export function deleteGuild(db: Database, guildId: string): boolean {
+  const bots = db.prepare('SELECT user_id, token FROM bots').all() as {
+    user_id: string
+    token: string
+  }[]
+  const recipients = bots
+    .filter((bot) =>
+      getGuildIdsOfBot(db, bot.token, bot.user_id).includes(guildId)
+    )
+    .map((bot) => bot.user_id)
   const result = db.prepare('DELETE FROM guilds WHERE id = ?').run(guildId)
-  return result.changes > 0
+  if (result.changes === 0) return false
+  emitDispatch({
+    event: 'GUILD_DELETE',
+    guildId,
+    recipients,
+    data: { id: guildId },
+  })
+  return true
 }
 
-/**
- * Retrieves the list of guilds a Bot belongs to.
- * @param db - Database
- * @param botToken - Bot token
- * @returns Array of simplified guild objects (as returned by
- * `GET /users/@me/guilds`)
- */
-export function getBotGuilds(
-  db: Database,
-  botToken: string
-): {
+/** Guild summary as returned by `GET /users/@me/guilds` */
+export interface PartialGuildObject {
   id: string
   name: string
   icon: string | null
   /** Guild banner hash (always null in the mock) */
   banner: string | null
   owner: boolean
+  /** The bot's permissions in the guild, without channel overwrites */
   permissions: string
   features: string[]
-}[] {
-  const rows = db
-    .prepare('SELECT * FROM guilds WHERE bot_token = ?')
-    .all(botToken) as GuildRow[]
+}
 
-  return rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    icon: row.icon,
-    banner: null,
-    owner: false,
-    permissions: '0',
-    features: [],
-  }))
+/**
+ * Lists the guilds a bot is in.
+ * @param db - Database
+ * @param botToken - Bot token
+ * @param userId - Bot user ID
+ * @returns Array of simplified guild objects
+ */
+export function getBotGuilds(
+  db: Database,
+  botToken: string,
+  userId: string
+): PartialGuildObject[] {
+  return getGuildIdsOfBot(db, botToken, userId).map((guildId) => {
+    const row = db
+      .prepare('SELECT * FROM guilds WHERE id = ?')
+      .get(guildId) as GuildRow
+    return {
+      id: row.id,
+      name: row.name,
+      icon: row.icon,
+      banner: null,
+      owner: row.owner_id === userId,
+      permissions: getEffectiveGuildPermissions(db, guildId, userId).toString(),
+      features: [],
+    }
+  })
 }
 
 /**
@@ -271,19 +350,24 @@ type _GuildCreateExtraFieldsCompatGuard =
     ? true
     : never
 
+/** Members GUILD_CREATE contains at most (`large_threshold` ends at 250) */
+const MAX_GUILD_CREATE_MEMBERS = 1000
+
 /** Shape of the Gateway-only "extra fields" added by `buildGuildCreatePayload`. */
 interface GuildCreateExtraFields {
   joined_at: string
   large: boolean
   unavailable: boolean
   member_count: number
-  voice_states: never[]
-  members: unknown[]
-  channels: unknown[]
+  /** Voice states without `guild_id` */
+  voice_states: Omit<VoiceStateObject, 'guild_id'>[]
+  members: GuildMemberObject[]
+  channels: ChannelObject[]
   threads: never[]
   presences: never[]
-  stage_instances: never[]
-  guild_scheduled_events: never[]
+  stage_instances: StageInstanceObject[]
+  guild_scheduled_events: Record<string, unknown>[]
+  soundboard_sounds: Record<string, unknown>[]
 }
 
 /**
@@ -330,12 +414,16 @@ export function buildGuildCreatePayload(
     large: memberCount > 50,
     unavailable: false,
     member_count: memberCount,
-    voice_states: [],
-    members: getGuildMembers(db, guildId, 1000),
+    voice_states: listGuildVoiceStates(db, guildId).map((state) => ({
+      ...state,
+      guild_id: undefined,
+    })),
+    members: getGuildMembers(db, guildId, MAX_GUILD_CREATE_MEMBERS),
     channels: getGuildChannels(db, guildId),
     threads: [],
     presences: [],
-    stage_instances: [],
-    guild_scheduled_events: [],
+    stage_instances: listStageInstances(db, guildId),
+    guild_scheduled_events: listGuildScheduledEvents(db, guildId),
+    soundboard_sounds: listGuildSoundboardSounds(db, guildId),
   }
 }

@@ -4,12 +4,18 @@
  * Provides webhook CRUD operations and execution.
  */
 
+import {
+  AuditLogEvent,
+  // Used for compile-time type drift detection.
+  type APIWebhook,
+} from 'discord-api-types/v10'
 import type { Database } from '../db'
+import { emitDispatch } from '../gateway/bus'
+import { diffChanges, recordAuditLog } from './audit-log'
+import type { AllowedMentions } from './mentions'
 import type { MessageObject } from './messages'
 import { createMessage } from './messages'
 import type { PollCreateParams } from './polls'
-// Used for compile-time type drift detection.
-import type { APIWebhook } from 'discord-api-types/v10'
 
 /**
  * Compile-time guard: ensures the safe-field subset of WebhookObject is
@@ -136,6 +142,53 @@ export function getGuildWebhooks(
   return rows.map((row) => toWebhookObject(row))
 }
 
+/** Webhook properties reported in the audit log */
+const AUDITED_WEBHOOK_KEYS = [
+  'type',
+  'channel_id',
+  'name',
+  'avatar_hash',
+  'application_id',
+]
+
+/**
+ * Announces a webhook change with WEBHOOKS_UPDATE and logs it.
+ * @param db - Database
+ * @param actionType - Audit log action
+ * @param before - Webhook before the change, or null when it was created
+ * @param after - Webhook after the change, or null when it was deleted
+ */
+function announceWebhookChange(
+  db: Database,
+  actionType: AuditLogEvent,
+  before: WebhookObject | null,
+  after: WebhookObject | null
+): void {
+  const webhook = after ?? before
+  if (!webhook?.guild_id) return
+  const guildId = webhook.guild_id
+  const channelIds = new Set([before?.channel_id, after?.channel_id])
+  for (const channelId of channelIds) {
+    if (channelId === undefined) continue
+    emitDispatch({
+      event: 'WEBHOOKS_UPDATE',
+      guildId,
+      channelId,
+      data: { guild_id: guildId, channel_id: channelId },
+    })
+  }
+  recordAuditLog(db, {
+    guildId,
+    actionType,
+    targetId: webhook.id,
+    changes: diffChanges(
+      AUDITED_WEBHOOK_KEYS,
+      before && { ...before, avatar_hash: before.avatar },
+      after && { ...after, avatar_hash: after.avatar }
+    ),
+  })
+}
+
 /** Webhook creation parameters */
 export interface WebhookCreateParams {
   webhookId: string
@@ -170,7 +223,9 @@ export function createWebhook(
   const row = db
     .prepare('SELECT * FROM webhooks WHERE id = ?')
     .get(params.webhookId) as WebhookRow
-  return toWebhookObject(row)
+  const webhook = toWebhookObject(row)
+  announceWebhookChange(db, AuditLogEvent.WebhookCreate, null, webhook)
+  return webhook
 }
 
 /**
@@ -224,7 +279,16 @@ export function updateWebhook(
   const row = db
     .prepare('SELECT * FROM webhooks WHERE id = ?')
     .get(webhookId) as WebhookRow
-  return toWebhookObject(row)
+  const webhook = toWebhookObject(row)
+  if (Object.keys(updates).length > 0) {
+    announceWebhookChange(
+      db,
+      AuditLogEvent.WebhookUpdate,
+      toWebhookObject(current),
+      webhook
+    )
+  }
+  return webhook
 }
 
 /**
@@ -234,8 +298,11 @@ export function updateWebhook(
  * @returns true on successful deletion
  */
 export function deleteWebhook(db: Database, webhookId: string): boolean {
-  const result = db.prepare('DELETE FROM webhooks WHERE id = ?').run(webhookId)
-  return result.changes > 0
+  const webhook = getWebhook(db, webhookId)
+  if (!webhook) return false
+  db.prepare('DELETE FROM webhooks WHERE id = ?').run(webhookId)
+  announceWebhookChange(db, AuditLogEvent.WebhookDelete, webhook, null)
+  return true
 }
 
 /** Webhook execution parameters */
@@ -253,6 +320,8 @@ export interface WebhookExecuteParams {
   /** Message components (null is treated as an empty array) */
   components?: unknown[] | null
   flags?: number
+  /** Which mentions in the message take effect */
+  allowedMentions?: AllowedMentions | null
   /** Poll attached to the message (webhooks may send polls, like bots) */
   poll?: PollCreateParams
 }
@@ -300,6 +369,7 @@ export function executeWebhook(
       embeds: params.embeds,
       components: params.components,
       flags: params.flags,
+      allowedMentions: params.allowedMentions,
       poll: params.poll,
     },
     baseUrl

@@ -4,10 +4,15 @@
  * Provides CRUD operations for guild custom emojis.
  */
 
+import {
+  AuditLogEvent,
+  // Used for compile-time type drift detection.
+  type APIEmoji,
+} from 'discord-api-types/v10'
 import type { Database } from '../db'
+import { emitDispatch } from '../gateway/bus'
+import { diffChanges, recordAuditLog } from './audit-log'
 import { getUser, type UserObject } from './users'
-// Used for compile-time type drift detection.
-import type { APIEmoji } from 'discord-api-types/v10'
 
 /**
  * Compile-time guard: ensures the safe-field subset of EmojiObject is
@@ -102,6 +107,34 @@ export function getEmoji(
   return row ? toEmojiObject(db, row) : null
 }
 
+/**
+ * Announces a guild's new emoji list and logs the change.
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param actionType - Audit log action
+ * @param before - Emoji before the change, or null when it was created
+ * @param after - Emoji after the change, or null when it was deleted
+ */
+function announceEmojiChange(
+  db: Database,
+  guildId: string,
+  actionType: AuditLogEvent,
+  before: EmojiObject | null,
+  after: EmojiObject | null
+): void {
+  emitDispatch({
+    event: 'GUILD_EMOJIS_UPDATE',
+    guildId,
+    data: { guild_id: guildId, emojis: getGuildEmojis(db, guildId) },
+  })
+  recordAuditLog(db, {
+    guildId,
+    actionType,
+    targetId: (after ?? before)?.id,
+    changes: diffChanges(['name'], before, after),
+  })
+}
+
 /** Emoji creation parameters */
 export interface EmojiCreateParams {
   emojiId: string
@@ -133,7 +166,15 @@ export function createEmoji(
   const row = db
     .prepare('SELECT * FROM emojis WHERE id = ?')
     .get(params.emojiId) as EmojiRow
-  return toEmojiObject(db, row)
+  const emoji = toEmojiObject(db, row)
+  announceEmojiChange(
+    db,
+    params.guildId,
+    AuditLogEvent.EmojiCreate,
+    null,
+    emoji
+  )
+  return emoji
 }
 
 /** Emoji update parameters */
@@ -181,7 +222,17 @@ export function updateEmoji(
   const row = db
     .prepare('SELECT * FROM emojis WHERE id = ?')
     .get(emojiId) as EmojiRow
-  return toEmojiObject(db, row)
+  const emoji = toEmojiObject(db, row)
+  if (Object.keys(updates).length > 0) {
+    announceEmojiChange(
+      db,
+      guildId,
+      AuditLogEvent.EmojiUpdate,
+      toEmojiObject(db, current),
+      emoji
+    )
+  }
+  return emoji
 }
 
 /**
@@ -196,8 +247,12 @@ export function deleteEmoji(
   guildId: string,
   emojiId: string
 ): boolean {
-  const result = db
-    .prepare('DELETE FROM emojis WHERE id = ? AND guild_id = ?')
-    .run(emojiId, guildId)
-  return result.changes > 0
+  const emoji = getEmoji(db, guildId, emojiId)
+  if (!emoji) return false
+  db.prepare('DELETE FROM emojis WHERE id = ? AND guild_id = ?').run(
+    emojiId,
+    guildId
+  )
+  announceEmojiChange(db, guildId, AuditLogEvent.EmojiDelete, emoji, null)
+  return true
 }

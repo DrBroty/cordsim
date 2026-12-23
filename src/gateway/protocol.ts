@@ -24,6 +24,12 @@ export interface IdentifyData {
   intents: number
   /** Client property info (accepted without validation) */
   properties?: Record<string, unknown>
+  /** `[shard_id, num_shards]` when the bot is sharded */
+  shard?: unknown
+  /** Member count (50-250) from which a guild counts as large (default 50) */
+  large_threshold?: unknown
+  /** Initial presence (same structure as Update Presence, op 3) */
+  presence?: unknown
 }
 
 /** Data for RESUME (op6) */

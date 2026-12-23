@@ -17,9 +17,12 @@ import {
   createMessage,
   updateMessage,
   deleteMessage,
+  bulkDeleteMessages,
   isTooOldForBulkDelete,
   MESSAGE_FLAGS,
 } from '../services/messages'
+import { saveModerated } from '../services/auto-moderation-engine'
+import type { AllowedMentions } from '../services/mentions'
 import {
   validateMessageCreate,
   isEmptyMessage,
@@ -34,6 +37,13 @@ import {
   parseLimitQuery,
   parseJsonBody,
 } from '../lib/route-helpers'
+
+/** Answer to a message Auto Moderation blocked */
+const BLOCKED_MESSAGE = discordError(
+  DiscordErrorCode.BLOCKED_BY_AUTO_MODERATION,
+  'Message was blocked by automatic moderation',
+  400
+)
 
 /**
  * Creates the channel messages API routes.
@@ -183,7 +193,9 @@ export function createChannelMessageRoutes(
     const messageId = generateSnowflake()
 
     const directory = path.join(uploadPath, channelId, messageId)
-    const attachments = []
+    const attachments: NonNullable<
+      Parameters<typeof createMessage>[1]['attachments']
+    > = []
     try {
       if (attachmentFiles.length > 0)
         await mkdir(directory, { recursive: true })
@@ -198,28 +210,40 @@ export function createChannelMessageRoutes(
         })
       }
 
-      const msg = createMessage(
+      const content = payload.content as string | undefined
+      const result = saveModerated(
         db,
-        {
-          messageId,
-          channelId,
-          authorId,
-          authorToken,
-          content: payload.content as string | undefined,
-          tts: payload.tts as boolean | undefined,
-          embeds: payload.embeds as unknown[] | undefined,
-          messageReference: payload.message_reference as
-            { message_id?: string } | undefined,
-          flags: payload.flags as number | undefined,
-          components: payload.components as unknown[] | null | undefined,
-          poll: hasPoll
-            ? toPollCreateParams(payload.poll as PollCreatePayloadField)
-            : undefined,
-          attachments,
-        },
-        baseUrl
+        { channelId, userId: authorId, content: content ?? '' },
+        () =>
+          createMessage(
+            db,
+            {
+              messageId,
+              channelId,
+              authorId,
+              authorToken,
+              content,
+              tts: payload.tts as boolean | undefined,
+              embeds: payload.embeds as unknown[] | undefined,
+              messageReference: payload.message_reference as
+                { message_id?: string } | undefined,
+              flags: payload.flags as number | undefined,
+              components: payload.components as unknown[] | null | undefined,
+              allowedMentions: payload.allowed_mentions as
+                AllowedMentions | null | undefined,
+              poll: hasPoll
+                ? toPollCreateParams(payload.poll as PollCreatePayloadField)
+                : undefined,
+              attachments,
+            },
+            baseUrl
+          )
       )
-      return c.json(msg)
+      if (result.ok) return c.json(result.message)
+      if (attachmentFiles.length > 0) {
+        await rm(directory, { recursive: true, force: true })
+      }
+      return c.json(BLOCKED_MESSAGE.body, 400)
     } catch (error) {
       if (
         attachmentFiles.length > 0 &&
@@ -263,16 +287,26 @@ export function createChannelMessageRoutes(
 
     const payload = (await parseJsonBody(c)) as Pick<
       MessageCreatePayload,
-      'content' | 'embeds' | 'components'
-    > & { content?: string | null }
+      'embeds' | 'components'
+    > & { content?: string | null; allowed_mentions?: AllowedMentions | null }
 
     const errors = validateMessageCreate(payload)
     if (Object.keys(errors).length > 0) {
       return c.json(validationError(errors).body, 400)
     }
 
-    const updated = updateMessage(db, messageId, payload, baseUrl)
-    return c.json(updated)
+    const result = saveModerated(
+      db,
+      {
+        channelId,
+        userId: existing.author.id,
+        content: payload.content ?? '',
+      },
+      () => updateMessage(db, messageId, payload, baseUrl)
+    )
+    return result.ok
+      ? c.json(result.message)
+      : c.json(BLOCKED_MESSAGE.body, 400)
   })
 
   // DELETE /channels/:channelId/messages/:messageId — Delete a message
@@ -326,12 +360,7 @@ export function createChannelMessageRoutes(
       }
     }
 
-    for (const msgId of messages) {
-      // Scope deletion to this channel so IDs belonging to other channels are
-      // not removed by a bulk-delete targeting a different channel.
-      deleteMessage(db, msgId, channelId)
-    }
-
+    bulkDeleteMessages(db, channelId, messages)
     return c.body(null, 204)
   })
 

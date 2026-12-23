@@ -351,12 +351,16 @@ export function createContractFixture(db: Database): ContractFixture {
     `INSERT INTO auto_moderation_rules
        (id, guild_id, creator_id, name, event_type, trigger_type,
         trigger_metadata, actions)
-     VALUES (?, ?, ?, 'Fixture moderation', 1, 4, ?, ?)`
+     VALUES (?, ?, ?, 'Fixture moderation', 1, 1, ?, ?)`
   ).run(
     autoModerationRuleId,
     guildId,
     userId,
-    JSON.stringify({ allow_list: [], presets: [1] }),
+    JSON.stringify({
+      keyword_filter: ['fixture-blocked-word'],
+      regex_patterns: [],
+      allow_list: [],
+    }),
     JSON.stringify([{ type: 1, metadata: { custom_message: 'blocked' } }])
   )
   const addableMemberId = generateSnowflake()
@@ -443,12 +447,6 @@ export function createContractFixture(db: Database): ContractFixture {
       guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
       name TEXT,
       deleted INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE IF NOT EXISTS guild_prune_runs (
-      id TEXT PRIMARY KEY,
-      guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
-      days INTEGER NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS guild_incident_actions (
       guild_id TEXT PRIMARY KEY REFERENCES guilds(id) ON DELETE CASCADE,

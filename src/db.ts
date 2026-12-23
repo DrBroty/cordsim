@@ -37,14 +37,20 @@ function migrateChannelsThreadColumns(db: Database): void {
   }
 }
 
-/** Additional channel feature columns (voice status), independent of thread support. */
+/** Additional channel feature columns, independent of thread support. */
 const CHANNELS_FEATURE_COLUMNS: Record<string, string> = {
   voice_status: 'TEXT',
   typing_at: 'TEXT',
+  voice_start_time: 'INTEGER',
+  last_pin_timestamp: 'TEXT',
+  bitrate: 'INTEGER',
+  user_limit: 'INTEGER',
+  rtc_region: 'TEXT',
+  video_quality_mode: 'INTEGER',
 }
 
 /**
- * Adds channel feature columns (currently just voice_status) to an
+ * Adds channel feature columns (voice settings, status and pins) to an
  * existing `channels` table when missing. Kept separate from
  * migrateChannelsThreadColumns so voice-related migrations stay
  * independent of thread-support semantics.
@@ -81,8 +87,9 @@ function migrateInteractionsColumns(db: Database): void {
 }
 
 /**
- * Adds `messages.components` (JSON array of message components) to an
- * existing table when missing.
+ * Adds the JSON array columns introduced after the first `messages` schema
+ * (components and mentioned user and role IDs) to an existing table when
+ * missing.
  * @param db - Database instance
  */
 function migrateMessagesColumns(db: Database): void {
@@ -91,9 +98,35 @@ function migrateMessagesColumns(db: Database): void {
       (col) => col.name
     )
   )
-  if (!existing.has('components')) {
+  for (const column of ['components', 'mentions', 'mention_roles']) {
+    if (existing.has(column)) continue
     db.exec(
-      "ALTER TABLE messages ADD COLUMN components TEXT NOT NULL DEFAULT '[]'"
+      `ALTER TABLE messages ADD COLUMN ${column} TEXT NOT NULL DEFAULT '[]'`
+    )
+  }
+}
+
+/**
+ * Adds columns introduced after the first `guilds` and `guild_members`
+ * schemas to existing tables when missing.
+ *
+ * `guilds.bot_left` marks a guild whose bot left or was removed: the guild
+ * itself and its `bot_token` reference stay in place for tests to inspect.
+ * @param db - Database instance
+ */
+function migrateGuildColumns(db: Database): void {
+  const columnsOf = (table: 'guilds' | 'guild_members'): Set<string> =>
+    new Set(
+      (
+        db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]
+      ).map((col) => col.name)
+    )
+  if (!columnsOf('guilds').has('bot_left')) {
+    db.exec('ALTER TABLE guilds ADD COLUMN bot_left INTEGER NOT NULL DEFAULT 0')
+  }
+  if (!columnsOf('guild_members').has('communication_disabled_until')) {
+    db.exec(
+      'ALTER TABLE guild_members ADD COLUMN communication_disabled_until TEXT'
     )
   }
 }
@@ -142,6 +175,7 @@ export function initializeDatabase(dbPath: string): Database {
       explicit_content_filter         INTEGER NOT NULL DEFAULT 0,
       premium_tier                    INTEGER NOT NULL DEFAULT 0,
       preferred_locale                TEXT NOT NULL DEFAULT 'en-US',
+      bot_left                        INTEGER NOT NULL DEFAULT 0,
       created_at                      TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -164,6 +198,12 @@ export function initializeDatabase(dbPath: string): Database {
       archive_timestamp     TEXT,
       voice_status          TEXT,
       typing_at             TEXT,
+      voice_start_time      INTEGER,
+      last_pin_timestamp    TEXT,
+      bitrate               INTEGER,
+      user_limit            INTEGER,
+      rtc_region            TEXT,
+      video_quality_mode    INTEGER,
       created_at            TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -249,6 +289,7 @@ export function initializeDatabase(dbPath: string): Database {
       deaf       INTEGER NOT NULL DEFAULT 0,
       mute       INTEGER NOT NULL DEFAULT 0,
       flags      INTEGER NOT NULL DEFAULT 0,
+      communication_disabled_until TEXT,
       PRIMARY KEY (guild_id, user_id)
     );
 
@@ -302,6 +343,8 @@ export function initializeDatabase(dbPath: string): Database {
       flags                 INTEGER NOT NULL DEFAULT 0,
       referenced_message_id TEXT,
       components            TEXT NOT NULL DEFAULT '[]',
+      mentions              TEXT NOT NULL DEFAULT '[]',
+      mention_roles         TEXT NOT NULL DEFAULT '[]',
       created_at            TEXT NOT NULL DEFAULT (datetime('now')),
       edited_at             TEXT
     );
@@ -845,12 +888,27 @@ export function initializeDatabase(dbPath: string): Database {
       features          TEXT NOT NULL DEFAULT '[]',
       updated_at        TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS audit_log_entries (
+      id          TEXT PRIMARY KEY,
+      guild_id    TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+      user_id     TEXT,
+      target_id   TEXT,
+      action_type INTEGER NOT NULL,
+      changes     TEXT,
+      options     TEXT,
+      reason      TEXT,
+      updated_at  INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_audit_log_entries_guild
+      ON audit_log_entries(guild_id, id);
   `)
 
   migrateChannelsThreadColumns(db)
   migrateChannelsFeatureColumns(db)
   migrateInteractionsColumns(db)
   migrateMessagesColumns(db)
+  migrateGuildColumns(db)
 
   return db
 }

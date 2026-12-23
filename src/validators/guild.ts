@@ -4,6 +4,7 @@
  * Provides validation conforming to Discord API v10 Guild limits.
  */
 
+import { areValidOverwrites } from './channel'
 import {
   maxLengthError,
   requiredError,
@@ -30,6 +31,12 @@ export interface ChannelCreatePayload {
   nsfw?: boolean
   parent_id?: string | null
   position?: number | null
+  rate_limit_per_user?: number | null
+  bitrate?: number | null
+  user_limit?: number | null
+  rtc_region?: string | null
+  video_quality_mode?: number | null
+  permission_overwrites?: unknown
 }
 
 /** Role creation request type */
@@ -39,6 +46,49 @@ export interface RoleCreatePayload {
   color?: number
   hoist?: boolean
   mentionable?: boolean
+}
+
+/** Highest value of each numeric guild setting */
+const GUILD_SETTING_MAXIMA = {
+  verification_level: 4,
+  default_message_notifications: 1,
+  explicit_content_filter: 2,
+} as const
+
+/**
+ * Validates the settings of a guild update other than its name.
+ * @param payload - Request body
+ * @returns Validation error map
+ */
+export function validateGuildSettings(payload: object): ValidationErrors {
+  const settings = payload as Record<string, unknown>
+  const errors: ValidationErrors = {}
+  for (const [key, maximum] of Object.entries(GUILD_SETTING_MAXIMA)) {
+    const value = settings[key]
+    if (value == null) continue
+    if (
+      typeof value !== 'number' ||
+      !Number.isSafeInteger(value) ||
+      value < 0 ||
+      value > maximum
+    ) {
+      errors[key] = {
+        _errors: [
+          {
+            code: 'BASE_TYPE_CHOICES',
+            message: `Value must be one of {${Array.from({ length: maximum + 1 }, (_, index) => index).join(', ')}}.`,
+          },
+        ],
+      }
+    }
+  }
+  if (
+    settings.preferred_locale != null &&
+    typeof settings.preferred_locale !== 'string'
+  ) {
+    errors.preferred_locale = { _errors: [typeError('string')] }
+  }
+  return errors
 }
 
 /**
@@ -89,6 +139,11 @@ export function validateChannelCreate(
     }
   } else if (payload.name.length > GUILD_LIMITS.NAME_MAX) {
     errors.name = { _errors: [maxLengthError(GUILD_LIMITS.NAME_MAX)] }
+  }
+  if (!areValidOverwrites(payload.permission_overwrites)) {
+    errors.permission_overwrites = {
+      _errors: [typeError('array of permission overwrites')],
+    }
   }
 
   return errors
@@ -169,8 +224,11 @@ const NICK_MAX = 32
 /** Guild member update request type */
 export interface GuildMemberUpdatePayload {
   nick?: string | null
-  roles?: string[]
+  roles?: string[] | null
   mute?: boolean | null
+  deaf?: boolean | null
+  channel_id?: string | null
+  communication_disabled_until?: string | null
 }
 
 /**

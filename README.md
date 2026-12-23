@@ -13,12 +13,13 @@ differently from real Discord, please open an issue or a pull request.
 
 - **Discord API v10 compatible** — Covers channels, Guilds, messages, Webhooks, and OAuth2
 - **Stateful consistency** — Messages created via POST can be retrieved via GET, including their components (buttons, select menus, Components V2)
-- **User simulation** — Let test users join or leave a guild and react to messages via `/_test/*`; your bot receives the matching Gateway events
+- **User simulation** — Let test users join a guild, write, react, vote or enter a voice channel via `/_test/*`, or send any API request as a user (`X-Cordsim-User`); your bot receives the matching Gateway events
 - **Test control API** — Set up and reset test environments via `/_test/*`
 - **Rate Limit headers** — Discord-compatible headers attached to responses (dummy values)
 - **Snowflake IDs** — Automatically generates Discord-compatible IDs
 - **File attachments** — Supports file uploads via multipart/form-data
-- **Gateway (WebSocket)** — Identify / Heartbeat / Resume handshake and Dispatch events for messages, reactions, guilds, channels, members, and roles
+- **Gateway (WebSocket)** — Identify / Heartbeat / Resume, sharding and every client command. Dispatch events cover everything a request changes, including bans, voice states, audit log entries, AutoMod, threads, scheduled events and stages, and reach a bot only with the intents and permissions Discord requires
+- **Audit log and AutoMod** — Every logged action creates an audit log entry; AutoMod rules check what users write and block, flag or time out
 - **HTTP interactions** — Set an Interactions Endpoint URL and Cordsim sends slash commands, button clicks and modal submits to your bot as Ed25519-signed HTTP requests, like real Discord (see [docs/test-api.md](./docs/test-api.md))
 
 ## Verified Library Compatibility

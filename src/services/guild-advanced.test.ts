@@ -2,15 +2,17 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { closeDatabase, initializeDatabase } from '../db'
 import {
   createAutoModerationRule,
+  deleteAutoModerationRule,
+  getAutoModerationRule,
+  updateAutoModerationRule,
+} from './auto-moderation'
+import {
   createGuildScheduledEvent,
   createGuildSoundboardSound,
   createGuildTemplate,
-  deleteAutoModerationRule,
-  getAutoModerationRule,
   getGuildScheduledEvent,
   getGuildSoundboardSound,
   getGuildTemplate,
-  updateAutoModerationRule,
 } from './guild-advanced'
 import {
   seedBot,

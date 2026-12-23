@@ -2709,6 +2709,17 @@ function exactEffect(
   }
 }
 
+function unchangedEffect(
+  description: string,
+  read: () => unknown
+): MutationEffect {
+  const before = serialize(read())
+  return {
+    description,
+    isApplied: () => serialize(read()) === before,
+  }
+}
+
 function predicateEffect(
   description: string,
   read: () => unknown,
@@ -3717,12 +3728,12 @@ function mutationEffectFor(
       )
     }
     case 'put /guilds/{guild_id}/members/{user_id} 204': {
-      return rowEffect(
-        f,
-        'the existing member nickname to be updated',
-        'SELECT nick FROM guild_members WHERE guild_id = ? AND user_id = ?',
-        [f.guildId, f.memberId],
-        { nick: 'Updated contract member' }
+      return unchangedEffect('the existing member to stay unchanged', () =>
+        readRow(
+          f.db,
+          'SELECT * FROM guild_members WHERE guild_id = ? AND user_id = ?',
+          [f.guildId, f.memberId]
+        )
       )
     }
     case 'put /guilds/{guild_id}/onboarding 200': {
@@ -3738,8 +3749,8 @@ function mutationEffectFor(
     case 'post /guilds/{guild_id}/prune 200': {
       return matchingRowCreatedEffect(
         f,
-        'a guild prune run to be recorded',
-        'SELECT COUNT(*) AS count FROM guild_prune_runs WHERE guild_id = ? AND days = 7',
+        'the prune to be logged',
+        'SELECT COUNT(*) AS count FROM audit_log_entries WHERE guild_id = ? AND action_type = 21',
         [f.guildId]
       )
     }

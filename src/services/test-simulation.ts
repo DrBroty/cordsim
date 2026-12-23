@@ -1,20 +1,31 @@
 /**
  * Test-control simulation of user actions
  *
- * Lets tests act as a regular (non-bot) user: join or leave a guild and add
- * or remove reactions. Each action changes the stored state and emits the
- * same Gateway events real Discord sends (GUILD_MEMBER_ADD/REMOVE,
- * MESSAGE_REACTION_ADD/REMOVE).
+ * Lets tests act as a regular (non-bot) user: join or leave a guild or voice
+ * channel, add or remove reactions and take an interest in scheduled events.
+ * Each action changes the stored state and emits the same Gateway events real
+ * Discord sends.
  */
 
 import type { Database } from '../db'
-import { gatewayBus } from '../gateway/bus'
 import {
+  addGuildMember,
   getGuildMember,
-  removeGuildMember,
+  leaveGuild,
   type GuildMemberObject,
 } from './guild-members'
+import { moderateMemberProfile } from './auto-moderation-engine'
+import {
+  getGuildScheduledEvent,
+  setScheduledEventInterest,
+} from './guild-advanced'
 import { addReaction, removeReaction } from './reactions'
+import {
+  disconnectFromVoice,
+  isConnectedToVoice,
+  updateVoiceState,
+  type VoiceStateObject,
+} from './voice-states'
 
 /** Request body of POST /_test/guilds/:guildId/members */
 export interface TestMemberJoinRequest {
@@ -104,24 +115,12 @@ export function simulateMemberJoin(
         .replace('T', ' ')
         .replace(/\.\d+Z$/, '')
     : null
-  db.transaction(() => {
-    db.prepare(
-      `INSERT INTO guild_members (guild_id, user_id, nick, joined_at)
-       VALUES (?, ?, ?, COALESCE(?, datetime('now')))`
-    ).run(guildId, request.user_id, request.nick ?? null, joinedAt)
-    for (const role of roles) {
-      db.prepare(
-        'INSERT OR IGNORE INTO member_roles (guild_id, user_id, role_id) VALUES (?, ?, ?)'
-      ).run(guildId, request.user_id, role)
-    }
-  })()
-
-  const member = getGuildMember(db, guildId, request.user_id)
-  if (!member) throw new Error('Failed to read the simulated member')
-  gatewayBus.emit('guild.member.add', {
-    guildId,
-    member: member as unknown as Record<string, unknown>,
+  const member = addGuildMember(db, guildId, request.user_id, {
+    nick: request.nick,
+    roles,
+    joinedAt,
   })
+  moderateMemberProfile(db, guildId, request.user_id)
   return { ok: true, member }
 }
 
@@ -137,7 +136,7 @@ export function simulateMemberLeave(
   guildId: string,
   userId: string
 ): boolean {
-  return removeGuildMember(db, guildId, userId)
+  return leaveGuild(db, guildId, userId)
 }
 
 /** Result of a simulated reaction change */
@@ -211,12 +210,111 @@ export function simulateReactionRemove(
 ): TestReactionResult {
   const failure = checkReactionTarget(db, channelId, messageId, userId)
   if (failure) return { ok: false, reason: failure }
-  const existed = db
-    .prepare(
-      'SELECT 1 FROM reactions WHERE message_id = ? AND user_id = ? AND emoji = ?'
-    )
-    .get(messageId, userId, emoji)
-  if (!existed) return { ok: false, reason: 'not_found' }
-  removeReaction(db, messageId, userId, emoji)
-  return { ok: true }
+  return removeReaction(db, messageId, userId, emoji)
+    ? { ok: true }
+    : { ok: false, reason: 'not_found' }
+}
+
+/** Request body of PUT /_test/guilds/:guildId/voice-states/:userId */
+export interface TestVoiceStateRequest {
+  channel_id?: unknown
+  self_deaf?: unknown
+  self_mute?: unknown
+  self_stream?: unknown
+  self_video?: unknown
+}
+
+/** Result of a simulated voice state change */
+export type TestVoiceStateResult =
+  | { ok: true; state: VoiceStateObject }
+  | { ok: false; reason: 'unknown_member' | 'unknown_channel' }
+
+/**
+ * Simulates a member joining or moving to a voice channel, or changing their
+ * own mute, deafen, camera or stream there (VOICE_STATE_UPDATE).
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param userId - User ID
+ * @param request - Request body; without `channel_id` the user stays where
+ * they are
+ * @returns The new voice state, or the reason the change was rejected
+ */
+export function simulateVoiceState(
+  db: Database,
+  guildId: string,
+  userId: string,
+  request: TestVoiceStateRequest
+): TestVoiceStateResult {
+  if (!getGuildMember(db, guildId, userId)) {
+    return { ok: false, reason: 'unknown_member' }
+  }
+  const { channel_id: channelId } = request
+  const channel =
+    typeof channelId === 'string'
+      ? db
+          .prepare(
+            'SELECT 1 FROM channels WHERE id = ? AND guild_id = ? AND type IN (2, 13)'
+          )
+          .get(channelId, guildId)
+      : isConnectedToVoice(db, guildId, userId)
+  if (!channel) return { ok: false, reason: 'unknown_channel' }
+  /**
+   * Reads an optional boolean field.
+   * @param value - Field value
+   * @returns The value, or undefined unless it is a boolean
+   */
+  const readFlag = (value: unknown): boolean | undefined =>
+    typeof value === 'boolean' ? value : undefined
+  const state = updateVoiceState(db, guildId, userId, {
+    channel_id: typeof channelId === 'string' ? channelId : undefined,
+    self_deaf: readFlag(request.self_deaf),
+    self_mute: readFlag(request.self_mute),
+    self_stream: readFlag(request.self_stream),
+    self_video: readFlag(request.self_video),
+  })
+  return { ok: true, state }
+}
+
+/**
+ * Simulates a member leaving their voice channel (VOICE_STATE_UPDATE).
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param userId - User ID
+ * @returns true if the user was connected
+ */
+export function simulateVoiceLeave(
+  db: Database,
+  guildId: string,
+  userId: string
+): boolean {
+  if (!isConnectedToVoice(db, guildId, userId)) return false
+  disconnectFromVoice(db, guildId, userId)
+  return true
+}
+
+/**
+ * Simulates a user (un)subscribing to a scheduled event
+ * (GUILD_SCHEDULED_EVENT_USER_ADD/REMOVE).
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param eventId - Scheduled event ID
+ * @param userId - User ID
+ * @param isInterested - true to subscribe, false to unsubscribe
+ * @returns false if the event or the user does not exist
+ */
+export function simulateEventInterest(
+  db: Database,
+  guildId: string,
+  eventId: string,
+  userId: string,
+  isInterested: boolean
+): boolean {
+  if (
+    !getGuildScheduledEvent(db, guildId, eventId) ||
+    !db.prepare('SELECT 1 FROM users WHERE id = ?').get(userId)
+  ) {
+    return false
+  }
+  setScheduledEventInterest(db, guildId, eventId, userId, isInterested)
+  return true
 }

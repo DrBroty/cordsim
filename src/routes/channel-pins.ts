@@ -36,7 +36,7 @@ function respondToPinResult(c: Context, result: 0 | 10_008 | 30_003 | 50_019) {
     case 30_003: {
       const err = discordError(
         DiscordErrorCode.MAX_PINS_REACHED,
-        'Maximum number of pins reached for the channel (50)',
+        'Maximum number of pins reached for the channel (250)',
         400
       )
       return c.json(err.body, 400)
@@ -85,14 +85,14 @@ export function createChannelPinRoutes(db: Database, baseUrl: string): Hono {
   // PUT /channels/:channelId/messages/pins/:messageId — Pin a message (new API format)
   app.put('/channels/:channelId/messages/pins/:messageId', (c) => {
     const { channelId, messageId } = c.req.param()
-    const result = pinMessage(db, channelId, messageId)
+    const result = pinMessage(db, channelId, messageId, baseUrl)
     return respondToPinResult(c, result)
   })
 
   // DELETE /channels/:channelId/messages/pins/:messageId — Unpin a message (new API format)
   app.delete('/channels/:channelId/messages/pins/:messageId', (c) => {
     const { channelId, messageId } = c.req.param()
-    unpinMessage(db, channelId, messageId)
+    unpinMessage(db, channelId, messageId, baseUrl)
     return c.body(null, 204)
   })
 
@@ -106,14 +106,14 @@ export function createChannelPinRoutes(db: Database, baseUrl: string): Hono {
   // PUT /channels/:channelId/pins/:messageId — Pin a message (legacy API format)
   app.put('/channels/:channelId/pins/:messageId', (c) => {
     const { channelId, messageId } = c.req.param()
-    const result = pinMessage(db, channelId, messageId)
+    const result = pinMessage(db, channelId, messageId, baseUrl)
     return respondToPinResult(c, result)
   })
 
   // DELETE /channels/:channelId/pins/:messageId — Unpin a message (legacy API format)
   app.delete('/channels/:channelId/pins/:messageId', (c) => {
     const { channelId, messageId } = c.req.param()
-    unpinMessage(db, channelId, messageId)
+    unpinMessage(db, channelId, messageId, baseUrl)
     return c.body(null, 204)
   })
 

@@ -4,13 +4,28 @@
  * Provides pin/unpin/list operations for channel message pins.
  */
 
+import { AuditLogEvent } from 'discord-api-types/v10'
 import type { Database } from '../db'
+import { emitDispatch } from '../gateway/bus'
+import { currentActor } from '../lib/request-actor'
+import { generateSnowflake } from '../snowflake'
+import { toDiscordTimestamp } from '../timestamp'
+import { recordAuditLog } from './audit-log'
 import {
+  createMessage,
+  emitMessageUpdate,
+  getGuildIdForChannel,
+  getMessage,
   hydrateMessageRow,
   type MessageRow,
   type MessageObject,
 } from './messages'
-import { toDiscordTimestamp } from '../timestamp'
+
+/** Type of the system message announcing a pin */
+const PINNED_MESSAGE = 6
+
+/** Pins a channel can have */
+const MAX_PINS = 250
 
 /**
  * Retrieves the list of pinned messages.
@@ -89,16 +104,58 @@ export function getPinnedMessageEntries(
 }
 
 /**
- * Pins a message.
+ * Announces a pinned or unpinned message: the message itself changes, the
+ * channel gets a new last pin timestamp and the action is logged.
+ * @param db - Database
+ * @param message - The message after the change
+ */
+function announcePinChange(db: Database, message: MessageObject): void {
+  const channelId = message.channel_id
+  const { last } = db
+    .prepare('SELECT MAX(pinned_at) AS last FROM pins WHERE channel_id = ?')
+    .get(channelId) as { last: string | null }
+  const lastPinTimestamp = last === null ? null : sqliteUtcToIso(last)
+  db.prepare('UPDATE channels SET last_pin_timestamp = ? WHERE id = ?').run(
+    lastPinTimestamp,
+    channelId
+  )
+  emitMessageUpdate(db, message)
+  const guildId = getGuildIdForChannel(db, channelId)
+  emitDispatch({
+    event: 'CHANNEL_PINS_UPDATE',
+    guildId,
+    channelId,
+    data: {
+      ...(guildId !== undefined && { guild_id: guildId }),
+      channel_id: channelId,
+      last_pin_timestamp: lastPinTimestamp,
+    },
+  })
+  if (guildId === undefined) return
+  recordAuditLog(db, {
+    guildId,
+    actionType: message.pinned
+      ? AuditLogEvent.MessagePin
+      : AuditLogEvent.MessageUnpin,
+    targetId: message.author.id,
+    options: { channel_id: channelId, message_id: message.id },
+  })
+}
+
+/**
+ * Pins a message. Like on Discord, a system message in the channel tells who
+ * pinned it.
  * @param db - Database
  * @param channelId - Channel ID
  * @param messageId - Message ID
+ * @param baseUrl - Base URL (for attachment URLs)
  * @returns Error code (0 = success, 10008 = message not found, 30003 = limit reached, 50019 = different channel)
  */
 export function pinMessage(
   db: Database,
   channelId: string,
-  messageId: string
+  messageId: string,
+  baseUrl = ''
 ): 0 | 10_008 | 30_003 | 50_019 {
   // Verify the message is in the same channel
   const msg = db
@@ -124,36 +181,55 @@ export function pinMessage(
       .prepare('SELECT COUNT(*) as cnt FROM pins WHERE channel_id = ?')
       .get(channelId) as { cnt: number }
   ).cnt
-  if (count >= 50) return 30_003
+  if (count >= MAX_PINS) return 30_003
 
   db.prepare('INSERT INTO pins (channel_id, message_id) VALUES (?, ?)').run(
     channelId,
     messageId
   )
   db.prepare('UPDATE messages SET pinned = 1 WHERE id = ?').run(messageId)
+  const pinned = getMessage(db, messageId, baseUrl)
+  if (pinned) announcePinChange(db, pinned)
+
+  const actor = currentActor()
+  if (
+    actor &&
+    db.prepare('SELECT 1 FROM users WHERE id = ?').get(actor.userId)
+  ) {
+    createMessage(
+      db,
+      {
+        messageId: generateSnowflake(),
+        channelId,
+        authorId: actor.userId,
+        authorToken: '',
+        type: PINNED_MESSAGE,
+        messageReference: { message_id: messageId },
+      },
+      baseUrl
+    )
+  }
   return 0
 }
 
 /**
- * Unpins a message.
+ * Unpins a message. Does nothing if it is not pinned.
  * @param db - Database
  * @param channelId - Channel ID
  * @param messageId - Message ID
+ * @param baseUrl - Base URL (for attachment URLs)
  */
 export function unpinMessage(
   db: Database,
   channelId: string,
-  messageId: string
+  messageId: string,
+  baseUrl = ''
 ): void {
-  db.prepare('DELETE FROM pins WHERE channel_id = ? AND message_id = ?').run(
-    channelId,
-    messageId
-  )
-  // Set pinned=0 unless still pinned in another channel
-  const stillPinned = db
-    .prepare('SELECT 1 FROM pins WHERE message_id = ?')
-    .get(messageId)
-  if (!stillPinned) {
-    db.prepare('UPDATE messages SET pinned = 0 WHERE id = ?').run(messageId)
-  }
+  const { changes } = db
+    .prepare('DELETE FROM pins WHERE channel_id = ? AND message_id = ?')
+    .run(channelId, messageId)
+  if (changes === 0) return
+  db.prepare('UPDATE messages SET pinned = 0 WHERE id = ?').run(messageId)
+  const unpinned = getMessage(db, messageId, baseUrl)
+  if (unpinned) announcePinChange(db, unpinned)
 }

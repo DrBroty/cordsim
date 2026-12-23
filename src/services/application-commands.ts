@@ -5,8 +5,11 @@
  * guild-scoped slash commands, plus per-guild command permission overrides.
  */
 
+import { AuditLogEvent } from 'discord-api-types/v10'
 import type { Database } from '../db'
+import { emitDispatch } from '../gateway/bus'
 import { generateSnowflake } from '../snowflake'
+import { diffChanges, recordAuditLog } from './audit-log'
 import type {
   ApplicationCommandCreatePayload,
   ApplicationCommandOption,
@@ -635,6 +638,9 @@ export function setCommandPermissions(
   commandId: string,
   permissions: CommandPermissionEntry[]
 ): GuildApplicationCommandPermissionsObject {
+  const before =
+    getCommandPermissions(db, applicationId, guildId, commandId)?.permissions ??
+    []
   db.prepare(
     `INSERT INTO application_command_permissions (application_id, guild_id, command_id, permissions)
      VALUES (?, ?, ?, ?)
@@ -647,5 +653,30 @@ export function setCommandPermissions(
       'SELECT * FROM application_command_permissions WHERE guild_id = ? AND command_id = ?'
     )
     .get(guildId, commandId) as PermissionRow
-  return toPermissionsObject(row)
+  const updated = toPermissionsObject(row)
+  emitDispatch({
+    event: 'APPLICATION_COMMAND_PERMISSIONS_UPDATE',
+    guildId,
+    applicationId,
+    data: { ...updated },
+  })
+  /**
+   * Indexes permissions by the role, user or channel they are for.
+   * @param entries - Permissions
+   * @returns The permissions by ID
+   */
+  const byTarget = (entries: CommandPermissionEntry[]) =>
+    Object.fromEntries(entries.map((entry) => [entry.id, entry]))
+  recordAuditLog(db, {
+    guildId,
+    actionType: AuditLogEvent.ApplicationCommandPermissionUpdate,
+    targetId: commandId,
+    changes: diffChanges(
+      [...new Set([...before, ...permissions].map(({ id }) => id))],
+      byTarget(before),
+      byTarget(permissions)
+    ),
+    options: { application_id: applicationId },
+  })
+  return updated
 }

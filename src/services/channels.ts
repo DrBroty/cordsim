@@ -8,8 +8,31 @@ import type { Database } from '../db'
 // Used for compile-time type drift detection.
 import type { APIGuildTextChannel, APIOverwrite } from 'discord-api-types/v10'
 import type { ChannelType } from 'discord-api-types/v10'
+import { AuditLogEvent } from 'discord-api-types/v10'
 import { generateSnowflake } from '../snowflake'
-import { gatewayBus } from '../gateway/bus'
+import { emitDispatch, gatewayBus } from '../gateway/bus'
+import { diffChanges, recordAuditLog } from './audit-log'
+import { disconnectAllFromChannel } from './voice-states'
+
+/** Channel types that carry voice settings (voice and stage) */
+const VOICE_CHANNEL_TYPES = new Set([2, 13])
+
+/** Bitrate of a voice channel created without one */
+const DEFAULT_BITRATE = 64_000
+
+/** Channel properties reported in audit log changes */
+const AUDITED_CHANNEL_KEYS = [
+  'name',
+  'type',
+  'topic',
+  'nsfw',
+  'rate_limit_per_user',
+  'bitrate',
+  'user_limit',
+  'rtc_region',
+  'video_quality_mode',
+  'flags',
+] as const
 
 /**
  * Compile-time guard: ensures the safe-field subset of ChannelObject is
@@ -59,6 +82,11 @@ interface ChannelRow {
   last_message_id: string | null
   voice_status: string | null
   owner_id: string | null
+  last_pin_timestamp: string | null
+  bitrate: number | null
+  user_limit: number | null
+  rtc_region: string | null
+  video_quality_mode: number | null
 }
 
 /** Channel permission overwrite object for API responses */
@@ -88,7 +116,14 @@ export interface ChannelObject {
   rate_limit_per_user: number
   parent_id: string | null
   permission_overwrites: ChannelOverwriteObject[]
+  /** Voice settings; only present on voice and stage channels */
+  bitrate?: number
+  user_limit?: number
+  rtc_region?: string | null
+  video_quality_mode?: number
   voice_status?: string | null
+  /** Time of the most recent pin; only present once something was pinned */
+  last_pin_timestamp?: string
   recipients?: ChannelRecipientUser[]
   icon?: string | null
   owner_id?: string
@@ -242,18 +277,25 @@ export function getChannelOverwritesForChannels(
   return result
 }
 
+/** Values of a permission overwrite, apart from its target ID */
+export interface ChannelOverwriteParams {
+  type: number
+  allow: string
+  deny: string
+}
+
 /**
- * Creates or updates a permission overwrite for a channel (upsert).
+ * Stores a permission overwrite.
  * @param db - Database
  * @param channelId - Channel ID
  * @param overwriteId - Role or user ID
  * @param params - Overwrite type and permission bitfields
  */
-export function putChannelOverwrite(
+function storeOverwrite(
   db: Database,
   channelId: string,
   overwriteId: string,
-  params: { type: number; allow: string; deny: string }
+  params: ChannelOverwriteParams
 ): void {
   db.prepare(
     `INSERT INTO channel_overwrites (channel_id, id, type, allow, deny)
@@ -266,19 +308,47 @@ export function putChannelOverwrite(
 }
 
 /**
- * Deletes a permission overwrite from a channel. No-op if it does not exist.
+ * Writes the audit log entry of a created, changed or deleted overwrite.
  * @param db - Database
+ * @param guildId - Guild ID
  * @param channelId - Channel ID
- * @param overwriteId - Role or user ID
+ * @param before - Previous overwrite, or null when it was created
+ * @param after - New overwrite, or null when it was deleted
  */
-export function deleteChannelOverwrite(
+function auditOverwrite(
   db: Database,
+  guildId: string,
   channelId: string,
-  overwriteId: string
+  before: ChannelOverwriteObject | null,
+  after: ChannelOverwriteObject | null
 ): void {
-  db.prepare(
-    'DELETE FROM channel_overwrites WHERE channel_id = ? AND id = ?'
-  ).run(channelId, overwriteId)
+  const overwrite = after ?? before
+  if (!overwrite) return
+  const isUpdate = before !== null && after !== null
+  const changes = diffChanges(
+    isUpdate ? ['allow', 'deny'] : ['id', 'type', 'allow', 'deny'],
+    before,
+    after
+  )
+  if (changes.length === 0) return
+  const role = db
+    .prepare('SELECT name FROM roles WHERE id = ?')
+    .get(overwrite.id) as { name: string } | undefined
+  recordAuditLog(db, {
+    guildId,
+    actionType: isUpdate
+      ? AuditLogEvent.ChannelOverwriteUpdate
+      : after
+        ? AuditLogEvent.ChannelOverwriteCreate
+        : AuditLogEvent.ChannelOverwriteDelete,
+    targetId: channelId,
+    changes,
+    options: {
+      id: overwrite.id,
+      type: String(overwrite.type),
+      role_name: overwrite.type === 0 ? role?.name : undefined,
+    },
+  })
 }
 
 /**
@@ -305,7 +375,18 @@ function toChannelObject(
     rate_limit_per_user: row.rate_limit_per_user,
     parent_id: row.parent_id,
     permission_overwrites: overwrites,
+    ...(VOICE_CHANNEL_TYPES.has(row.type) && {
+      bitrate: row.bitrate ?? DEFAULT_BITRATE,
+      user_limit: row.user_limit ?? 0,
+      rtc_region: row.rtc_region,
+      ...(row.video_quality_mode !== null && {
+        video_quality_mode: row.video_quality_mode,
+      }),
+    }),
     ...(row.voice_status !== null && { voice_status: row.voice_status }),
+    ...(row.last_pin_timestamp !== null && {
+      last_pin_timestamp: row.last_pin_timestamp,
+    }),
     ...((row.type === 1 || row.type === 3) && { recipients }),
     ...(row.type === 3 && {
       icon: null,
@@ -336,6 +417,69 @@ export function getChannel(
 }
 
 /**
+ * Announces the current state of a guild channel.
+ * @param db - Database
+ * @param channelId - Channel ID
+ */
+function emitChannelUpdate(db: Database, channelId: string): void {
+  const channel = getChannel(db, channelId)
+  if (!channel) return
+  gatewayBus.emit('channel.update', {
+    channel: channel as unknown as Record<string, unknown>,
+  })
+}
+
+/**
+ * Creates or updates a permission overwrite for a channel (upsert).
+ * @param db - Database
+ * @param channelId - Channel ID
+ * @param overwriteId - Role or user ID
+ * @param params - Overwrite type and permission bitfields
+ */
+export function putChannelOverwrite(
+  db: Database,
+  channelId: string,
+  overwriteId: string,
+  params: ChannelOverwriteParams
+): void {
+  const before =
+    getChannelOverwrites(db, channelId).find(({ id }) => id === overwriteId) ??
+    null
+  storeOverwrite(db, channelId, overwriteId, params)
+  const guildId = getChannel(db, channelId)?.guild_id
+  if (!guildId) return
+  emitChannelUpdate(db, channelId)
+  auditOverwrite(db, guildId, channelId, before, {
+    id: overwriteId,
+    ...params,
+  })
+}
+
+/**
+ * Deletes a permission overwrite from a channel. No-op if it does not exist.
+ * @param db - Database
+ * @param channelId - Channel ID
+ * @param overwriteId - Role or user ID
+ */
+export function deleteChannelOverwrite(
+  db: Database,
+  channelId: string,
+  overwriteId: string
+): void {
+  const before = getChannelOverwrites(db, channelId).find(
+    ({ id }) => id === overwriteId
+  )
+  if (!before) return
+  db.prepare(
+    'DELETE FROM channel_overwrites WHERE channel_id = ? AND id = ?'
+  ).run(channelId, overwriteId)
+  const guildId = getChannel(db, channelId)?.guild_id
+  if (!guildId) return
+  emitChannelUpdate(db, channelId)
+  auditOverwrite(db, guildId, channelId, before, null)
+}
+
+/**
  * Sets a voice/stage channel's status text.
  * @param db - Database
  * @param channelId - Channel ID
@@ -356,6 +500,23 @@ export function setVoiceStatus(
     status,
     channelId
   )
+  if (row.guild_id !== null && row.voice_status !== status) {
+    emitDispatch({
+      event: 'VOICE_CHANNEL_STATUS_UPDATE',
+      guildId: row.guild_id,
+      channelId,
+      data: { id: channelId, guild_id: row.guild_id, status },
+    })
+    recordAuditLog(db, {
+      guildId: row.guild_id,
+      actionType:
+        status === null
+          ? AuditLogEvent.VoiceChannelStatusDelete
+          : AuditLogEvent.VoiceChannelStatusCreate,
+      targetId: channelId,
+      options: { channel_id: channelId, status: status ?? undefined },
+    })
+  }
 
   const updated = db
     .prepare('SELECT * FROM channels WHERE id = ?')
@@ -365,11 +526,50 @@ export function setVoiceStatus(
 
 /** Channel update request type */
 export interface ChannelUpdatePayload {
-  name?: string
+  name?: string | null
   topic?: string | null
-  nsfw?: boolean
-  rate_limit_per_user?: number
-  position?: number
+  nsfw?: boolean | null
+  rate_limit_per_user?: number | null
+  position?: number | null
+  parent_id?: string | null
+  permission_overwrites?: ChannelOverwriteObject[] | null
+  bitrate?: number | null
+  user_limit?: number | null
+  rtc_region?: string | null
+  video_quality_mode?: number | null
+}
+
+/**
+ * Replaces all permission overwrites of a channel.
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param channelId - Channel ID
+ * @param overwrites - The new overwrites
+ */
+function replaceOverwrites(
+  db: Database,
+  guildId: string,
+  channelId: string,
+  overwrites: ChannelOverwriteObject[]
+): void {
+  const before = getChannelOverwrites(db, channelId)
+  db.prepare('DELETE FROM channel_overwrites WHERE channel_id = ?').run(
+    channelId
+  )
+  for (const { id, ...params } of overwrites) {
+    storeOverwrite(db, channelId, id, params)
+  }
+  const after = getChannelOverwrites(db, channelId)
+  const ids = new Set([...before, ...after].map(({ id }) => id))
+  for (const id of ids) {
+    auditOverwrite(
+      db,
+      guildId,
+      channelId,
+      before.find((overwrite) => overwrite.id === id) ?? null,
+      after.find((overwrite) => overwrite.id === id) ?? null
+    )
+  }
 }
 
 /**
@@ -384,19 +584,28 @@ export function updateChannel(
   channelId: string,
   payload: ChannelUpdatePayload
 ): ChannelObject | null {
-  const current = db
-    .prepare('SELECT * FROM channels WHERE id = ?')
-    .get(channelId) as ChannelRow | undefined
-  if (!current) return null
+  const before = getChannel(db, channelId)
+  if (!before) return null
 
   const updates: Record<string, unknown> = {
-    ...(payload.name !== undefined && { name: payload.name }),
+    ...(payload.name != null && { name: payload.name }),
     ...(payload.topic !== undefined && { topic: payload.topic }),
-    ...(payload.nsfw !== undefined && { nsfw: payload.nsfw ? 1 : 0 }),
+    ...(payload.nsfw != null && { nsfw: payload.nsfw ? 1 : 0 }),
     ...(payload.rate_limit_per_user !== undefined && {
-      rate_limit_per_user: payload.rate_limit_per_user,
+      rate_limit_per_user: payload.rate_limit_per_user ?? 0,
     }),
-    ...(payload.position !== undefined && { position: payload.position }),
+    ...(payload.position != null && { position: payload.position }),
+    ...(payload.parent_id !== undefined && { parent_id: payload.parent_id }),
+    ...(payload.bitrate !== undefined && { bitrate: payload.bitrate }),
+    ...(payload.user_limit !== undefined && {
+      user_limit: payload.user_limit,
+    }),
+    ...(payload.rtc_region !== undefined && {
+      rtc_region: payload.rtc_region,
+    }),
+    ...(payload.video_quality_mode !== undefined && {
+      video_quality_mode: payload.video_quality_mode,
+    }),
   }
 
   if (Object.keys(updates).length > 0) {
@@ -408,21 +617,90 @@ export function updateChannel(
       channelId
     )
   }
+  if (payload.permission_overwrites && before.guild_id !== null) {
+    replaceOverwrites(
+      db,
+      before.guild_id,
+      channelId,
+      payload.permission_overwrites
+    )
+  }
 
-  const updated = db
-    .prepare('SELECT * FROM channels WHERE id = ?')
-    .get(channelId) as ChannelRow
-  const result = toChannelObject(updated, getChannelOverwrites(db, updated.id))
-
-  gatewayBus.emit('channel.update', {
-    channel: result as unknown as Record<string, unknown>,
-  })
-
+  const result = getChannel(db, channelId)
+  if (!result) return null
+  emitChannelUpdate(db, channelId)
+  if (before.guild_id !== null) {
+    const changes = diffChanges(AUDITED_CHANNEL_KEYS, before, result)
+    if (changes.length > 0) {
+      recordAuditLog(db, {
+        guildId: before.guild_id,
+        actionType: AuditLogEvent.ChannelUpdate,
+        targetId: channelId,
+        changes,
+      })
+    }
+  }
   return result
 }
 
+/** New position of a channel in `PATCH /guilds/{guild.id}/channels` */
+export interface ChannelPositionParams {
+  id: string
+  position?: number | null
+  parent_id?: string | null
+  /** Take over the permission overwrites of the new parent */
+  lock_permissions?: boolean | null
+}
+
 /**
- * Deletes a channel.
+ * Moves several channels of a guild at once.
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param positions - New positions; unknown channels are ignored
+ */
+export function updateChannelPositions(
+  db: Database,
+  guildId: string,
+  positions: ChannelPositionParams[]
+): void {
+  const moved: string[] = []
+  for (const item of positions) {
+    const before = getChannel(db, item.id)
+    if (before?.guild_id !== guildId) continue
+    db.prepare(
+      'UPDATE channels SET position = ?, parent_id = ? WHERE id = ?'
+    ).run(
+      item.position ?? before.position,
+      item.parent_id === undefined ? before.parent_id : item.parent_id,
+      item.id
+    )
+    if (item.lock_permissions && item.parent_id) {
+      replaceOverwrites(
+        db,
+        guildId,
+        item.id,
+        getChannelOverwrites(db, item.parent_id)
+      )
+    }
+    if (
+      JSON.stringify(before) !== JSON.stringify(getChannel(db, item.id) ?? null)
+    ) {
+      moved.push(item.id)
+    }
+  }
+  if (moved.length === 0) return
+  for (const channelId of moved) emitChannelUpdate(db, channelId)
+  recordAuditLog(db, {
+    guildId,
+    actionType: AuditLogEvent.ChannelPositionUpdate,
+    options: { count: String(moved.length) },
+  })
+}
+
+/**
+ * Deletes a channel. Threads of the channel are deleted with it, channels in
+ * a deleted category move out of it, and everybody in a deleted voice
+ * channel is disconnected.
  * @param db - Database
  * @param channelId - Channel ID
  * @returns Deleted channel object, or null if it does not exist
@@ -431,20 +709,38 @@ export function deleteChannel(
   db: Database,
   channelId: string
 ): ChannelObject | null {
-  const row = db
-    .prepare('SELECT * FROM channels WHERE id = ?')
-    .get(channelId) as ChannelRow | undefined
-  if (!row) return null
+  const result = getChannel(db, channelId)
+  if (!result) return null
 
-  // Build the response before deleting: the DELETE cascades to
-  // channel_overwrites, so overwrites must be read first.
-  const result = toChannelObject(row, getChannelOverwrites(db, row.id))
+  const guildId = result.guild_id
+  if (guildId !== null) disconnectAllFromChannel(db, guildId, channelId)
+  db.prepare(
+    'DELETE FROM channels WHERE parent_id = ? AND type IN (10, 11, 12)'
+  ).run(channelId)
+  const children = db
+    .prepare('SELECT id FROM channels WHERE parent_id = ?')
+    .all(channelId) as { id: string }[]
+  db.prepare('UPDATE channels SET parent_id = NULL WHERE parent_id = ?').run(
+    channelId
+  )
   db.prepare('DELETE FROM channels WHERE id = ?').run(channelId)
 
   gatewayBus.emit('channel.delete', {
     channel: result as unknown as Record<string, unknown>,
   })
-
+  for (const { id } of children) emitChannelUpdate(db, id)
+  if (guildId !== null) {
+    recordAuditLog(db, {
+      guildId,
+      actionType: AuditLogEvent.ChannelDelete,
+      targetId: channelId,
+      changes: diffChanges(
+        [...AUDITED_CHANNEL_KEYS, 'permission_overwrites'],
+        result,
+        null
+      ),
+    })
+  }
   return result
 }
 
@@ -484,6 +780,12 @@ export interface GuildChannelCreateParams {
   nsfw?: boolean
   parentId?: string | null
   position: number
+  rateLimitPerUser?: number | null
+  bitrate?: number | null
+  userLimit?: number | null
+  rtcRegion?: string | null
+  videoQualityMode?: number | null
+  permissionOverwrites?: ChannelOverwriteObject[] | null
 }
 
 /**
@@ -498,8 +800,11 @@ export function createGuildChannel(
 ): ChannelObject {
   const channelId = generateSnowflake()
   db.prepare(
-    `INSERT INTO channels (id, guild_id, name, type, topic, nsfw, position, parent_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO channels
+       (id, guild_id, name, type, topic, nsfw, position, parent_id,
+        rate_limit_per_user, bitrate, user_limit, rtc_region,
+        video_quality_mode)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     channelId,
     params.guildId,
@@ -508,19 +813,36 @@ export function createGuildChannel(
     params.topic ?? null,
     params.nsfw ? 1 : 0,
     params.position,
-    params.parentId ?? null
+    params.parentId ?? null,
+    params.rateLimitPerUser ?? 0,
+    params.bitrate ?? null,
+    params.userLimit ?? null,
+    params.rtcRegion ?? null,
+    params.videoQualityMode ?? null
   )
+  // Without own overwrites, a channel starts synced with its category.
+  const overwrites =
+    params.permissionOverwrites ??
+    (params.parentId ? getChannelOverwrites(db, params.parentId) : [])
+  for (const { id, ...overwrite } of overwrites) {
+    storeOverwrite(db, channelId, id, overwrite)
+  }
 
-  const row = db
-    .prepare('SELECT * FROM channels WHERE id = ?')
-    .get(channelId) as ChannelRow
-  // A newly created channel never has permission overwrites yet.
-  const result = toChannelObject(row, [])
-
+  const result = getChannel(db, channelId)
+  if (!result) throw new Error('Failed to create channel')
   gatewayBus.emit('channel.create', {
     channel: result as unknown as Record<string, unknown>,
   })
-
+  recordAuditLog(db, {
+    guildId: params.guildId,
+    actionType: AuditLogEvent.ChannelCreate,
+    targetId: channelId,
+    changes: diffChanges(
+      [...AUDITED_CHANNEL_KEYS, 'permission_overwrites'],
+      null,
+      result
+    ),
+  })
   return result
 }
 

@@ -10,8 +10,15 @@ import { GatewayIntentBits } from 'discord-api-types/v10'
 import type { GatewayReadyDispatchData } from 'discord-api-types/v10'
 import type { WSContext, WSEvents } from 'hono/ws'
 import type { Database } from '../db'
-import { buildGuildCreatePayload } from '../services/guilds'
-import { SessionManager, type Session } from './session'
+import { getGuildIdsOfBot } from '../services/guild-access'
+import { isGatewayCommand, parsePresence, runGatewayCommand } from './commands'
+import { isOnShard } from './deliver'
+import { buildGuildCreateFor } from './guild-create'
+import {
+  DEFAULT_LARGE_THRESHOLD,
+  SessionManager,
+  type Session,
+} from './session'
 import { GatewayOp, GatewayCloseCode } from './opcodes'
 import { encodePayload, decodePayload } from './protocol'
 import type { IdentifyData, ResumeData } from './protocol'
@@ -96,6 +103,21 @@ function resolveBotForIdentify(
  */
 function isValidIntents(intents: number): boolean {
   return Number.isSafeInteger(intents) && intents >= 0
+}
+
+/**
+ * Checks the `shard` field of IDENTIFY.
+ * @param shard - The field's value
+ * @returns true for `[shard_id, num_shards]` with 0 <= shard_id < num_shards
+ */
+function isValidShard(shard: unknown): shard is [number, number] {
+  return (
+    Array.isArray(shard) &&
+    shard.length === 2 &&
+    shard.every((value) => Number.isSafeInteger(value)) &&
+    (shard[0] as number) >= 0 &&
+    (shard[0] as number) < (shard[1] as number)
+  )
 }
 
 /**
@@ -193,6 +215,7 @@ interface ReadyPayload {
   resume_gateway_url: string
   private_channels: never[]
   application: { id: string; flags: number }
+  shard?: [number, number]
 }
 
 /**
@@ -250,11 +273,21 @@ function handleIdentify(
     return
   }
 
+  const shard = data.shard ?? undefined
+  if (shard !== undefined && !isValidShard(shard)) {
+    ws.close(GatewayCloseCode.InvalidShard, 'Invalid shard')
+    return
+  }
+
+  const threshold = Number(data.large_threshold ?? DEFAULT_LARGE_THRESHOLD)
   const session = sessionManager.create({
     botId: bot.userId,
     token: data.token,
     intents: data.intents,
     ws: ws.raw as never, // hono/ws's WSContext.raw is the underlying ws.WebSocket instance
+    shard,
+    largeThreshold: Math.min(250, Math.max(50, threshold)),
+    presence: parsePresence(data.presence),
   })
   sessionIdByWs.set(ws, session.sessionId)
   armHeartbeatTimeout(sessionManager, ws, session.sessionId)
@@ -268,9 +301,10 @@ function handleIdentify(
   // an empty list here makes such clients think there is nothing to wait
   // for, so they report ready before the actual GUILD_CREATE dispatches
   // (sent below) have been processed.
-  const existingGuildIds = db
-    .prepare('SELECT id FROM guilds WHERE bot_token = ?')
-    .all(bot.token) as { id: string }[]
+  // With sharding, every shard only gets its own part of the guilds.
+  const guildIds = getGuildIdsOfBot(db, bot.token, bot.userId).filter((id) =>
+    isOnShard(shard, id)
+  )
 
   const readyData: ReadyPayload = {
     v: 10,
@@ -296,10 +330,7 @@ function handleIdentify(
       locale: 'en-US',
       verified: true,
     },
-    guilds: existingGuildIds.map(({ id }) => ({
-      id,
-      unavailable: true,
-    })),
+    guilds: guildIds.map((id) => ({ id, unavailable: true })),
     session_id: session.sessionId,
     resume_gateway_url: toWsUrl(options.baseUrl),
     // `private_channels` is not part of discord-api-types's
@@ -315,6 +346,7 @@ function handleIdentify(
     // (e.g. Oceanic.js) fail to parse READY without it. `flags: 0` is a
     // dummy value, matching the REST `/applications/@me` mock.
     application: { id: bot.userId, flags: 0 },
+    ...(shard && { shard }),
   }
 
   ws.send(
@@ -339,14 +371,14 @@ function handleIdentify(
   // those need to be sent here explicitly.
   if (!hasIntent(data.intents, GatewayIntentBits.Guilds)) return
 
-  // buildGuildCreatePayload runs ~4 reads per guild, so an IDENTIFY from a
-  // bot in N guilds issues ~4N statements. Batch them into one SQLite
+  // Building a guild runs several reads, so an IDENTIFY from a bot in many
+  // guilds issues a multiple of that. Batch them into one SQLite
   // transaction (a read-only transaction in WAL mode) to avoid per-statement
   // transaction overhead, then perform the WebSocket sends outside it so no
   // I/O happens while the transaction is open.
   const payloads = db.transaction(() =>
-    existingGuildIds
-      .map(({ id: guildId }) => buildGuildCreatePayload(db, guildId))
+    guildIds
+      .map((guildId) => buildGuildCreateFor(db, session, guildId))
       .filter((guild) => guild !== null)
   )()
   for (const guild of payloads) {
@@ -370,6 +402,10 @@ function handleResume(
   const session = sessionManager.get(data.session_id)
   if (session?.token !== data.token) {
     ws.send(encodePayload({ op: GatewayOp.InvalidSession, d: false }))
+    return
+  }
+  if (data.seq > session.seq) {
+    ws.close(GatewayCloseCode.InvalidSeq, 'Invalid seq')
     return
   }
   const replay = sessionManager.replayFrom(session, data.seq)
@@ -427,6 +463,25 @@ export function createGatewayWebSocketHandler(
   // Maps ws (WSContext) to sessionId; referenced from onClose/onMessage.
   const sessionIdByWs = new WeakMap<WSContext, string>()
 
+  /**
+   * Handles every opcode that is not part of the connection handshake.
+   * @param op - Opcode
+   * @param data - The payload's `d` field
+   * @param ws - The connected WebSocket context
+   */
+  const handleCommand = (op: number, data: unknown, ws: WSContext): void => {
+    if (!isGatewayCommand(op)) {
+      ws.close(GatewayCloseCode.UnknownOpcode, 'Unknown opcode')
+      return
+    }
+    const session = sessionManager.get(sessionIdByWs.get(ws) ?? '')
+    if (!session) {
+      ws.close(GatewayCloseCode.NotAuthenticated, 'Not authenticated')
+      return
+    }
+    runGatewayCommand({ db, manager: sessionManager, session }, op, data)
+  }
+
   const upgrade: WSEvents = {
     onOpen: (_event, ws) => {
       ws.send(
@@ -442,10 +497,20 @@ export function createGatewayWebSocketHandler(
       // so anything non-string is ignored as an invalid message.
       if (typeof event.data !== 'string') return
       const payload = decodePayload(event.data)
-      if (!payload) return
+      if (!payload) {
+        ws.close(GatewayCloseCode.DecodeError, 'Error while decoding payload')
+        return
+      }
 
       switch (payload.op) {
         case GatewayOp.Identify: {
+          if (sessionIdByWs.has(ws)) {
+            ws.close(
+              GatewayCloseCode.AlreadyAuthenticated,
+              'Already authenticated'
+            )
+            break
+          }
           if (!isIdentifyData(payload.d)) {
             ws.close(
               GatewayCloseCode.AuthenticationFailed,
@@ -476,8 +541,7 @@ export function createGatewayWebSocketHandler(
           break
         }
         default: {
-          // Unknown opcodes are ignored (real Discord also ignores unknown
-          // opcodes from clients).
+          handleCommand(payload.op, payload.d, ws)
           break
         }
       }

@@ -14,8 +14,16 @@ import {
   deleteChannel,
   type ChannelUpdatePayload,
 } from '../services/channels'
-import { getThread } from '../services/threads'
-import { validateChannelUpdate } from '../validators/channel'
+import {
+  deleteThread,
+  getThread,
+  updateThread,
+  type ThreadUpdateParams,
+} from '../services/threads'
+import {
+  normalizeChannelOverwrites,
+  validateChannelUpdate,
+} from '../validators/channel'
 import type { AppEnv } from '../middleware/auth'
 import { requireEntity, parseJsonBody } from '../lib/route-helpers'
 import { createChannelPinRoutes } from './channel-pins'
@@ -73,7 +81,13 @@ export function createChannelRoutes(
 
     const updated = requireEntity(
       c,
-      updateChannel(db, channelId, payload),
+      updateThread(db, channelId, payload as ThreadUpdateParams) ??
+        updateChannel(db, channelId, {
+          ...payload,
+          permission_overwrites: normalizeChannelOverwrites(
+            payload.permission_overwrites
+          ),
+        }),
       DiscordErrorCode.UNKNOWN_CHANNEL,
       'Unknown Channel'
     )
@@ -83,7 +97,7 @@ export function createChannelRoutes(
   // DELETE /channels/:channelId — Delete a channel
   app.delete('/channels/:channelId', (c) => {
     const { channelId } = c.req.param()
-    const deleted = deleteChannel(db, channelId)
+    const deleted = deleteThread(db, channelId) ?? deleteChannel(db, channelId)
     if (!deleted) {
       const err = discordError(
         DiscordErrorCode.UNKNOWN_CHANNEL,

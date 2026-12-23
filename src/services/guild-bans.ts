@@ -4,8 +4,13 @@
  * Provides listing, retrieval, creation, and removal of guild bans.
  */
 
+import { AuditLogEvent } from 'discord-api-types/v10'
 import type { Database } from '../db'
-import { getUser, type UserObject } from './users'
+import { emitDispatch } from '../gateway/bus'
+import { recordAuditLog } from './audit-log'
+import { leaveGuild } from './guild-members'
+import { deleteMessages } from './messages'
+import { getUserOrUnknown, type UserObject } from './users'
 
 /** Guild ban object for API responses (GuildBanResponse) */
 export interface GuildBanObject {
@@ -18,31 +23,6 @@ interface BanRow {
   guild_id: string
   user_id: string
   reason: string | null
-}
-
-/**
- * Resolves the user object for a ban. Falls back to a minimal schema-valid
- * user when the user is not present in the `users` table (Discord allows
- * banning users who are not, or never were, guild members).
- * @param db - Database
- * @param userId - Banned user ID
- * @returns User object for the ban response
- */
-function resolveBanUser(db: Database, userId: string): UserObject {
-  const user = getUser(db, userId)
-  return (
-    user ?? {
-      id: userId,
-      username: 'Unknown User',
-      discriminator: '0',
-      avatar: null,
-      bot: false,
-      flags: 0,
-      public_flags: 0,
-      global_name: null,
-      primary_guild: null,
-    }
-  )
 }
 
 /**
@@ -60,7 +40,7 @@ export function getGuildBan(
   const row = db
     .prepare('SELECT * FROM guild_bans WHERE guild_id = ? AND user_id = ?')
     .get(guildId, userId) as BanRow | undefined
-  return row ? { user: resolveBanUser(db, userId), reason: row.reason } : null
+  return row ? { user: getUserOrUnknown(db, userId), reason: row.reason } : null
 }
 
 /**
@@ -100,23 +80,56 @@ export function getGuildBans(
     .all(...params) as BanRow[]
 
   return rows.map((row) => ({
-    user: resolveBanUser(db, row.user_id),
+    user: getUserOrUnknown(db, row.user_id),
     reason: row.reason,
   }))
 }
 
 /**
- * Creates or updates a guild ban and removes the user's guild membership.
- * Banning a user implies kicking them, so their `guild_members` and
- * `member_roles` rows are deleted in the same transaction. When
- * `deleteMessageSeconds` is greater than 0, the banned user's messages in the
- * guild's channels newer than that window are also deleted (matching Discord's
- * `delete_message_seconds` behavior).
+ * Deletes the recent messages of a banned user in all channels of a guild.
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param userId - Banned user ID
+ * @param seconds - Age up to which messages are deleted
+ */
+function deleteRecentMessages(
+  db: Database,
+  guildId: string,
+  userId: string,
+  seconds: number
+): void {
+  const rows = db
+    .prepare(
+      `SELECT id, channel_id FROM messages
+       WHERE author_id = ?
+         AND channel_id IN (SELECT id FROM channels WHERE guild_id = ?)
+         AND datetime(created_at) >= datetime('now', ?)
+       ORDER BY id`
+    )
+    .all(userId, guildId, `-${seconds} seconds`) as {
+    id: string
+    channel_id: string
+  }[]
+  const channelIds = new Set(rows.map((row) => row.channel_id))
+  for (const channelId of channelIds) {
+    deleteMessages(
+      db,
+      channelId,
+      rows.filter((row) => row.channel_id === channelId).map(({ id }) => id)
+    )
+  }
+}
+
+/**
+ * Bans a user, which also removes them from the guild. When
+ * `deleteMessageSeconds` is greater than 0, their messages of that time span
+ * are deleted as well. Banning a banned user again only updates the reason.
  * @param db - Database
  * @param guildId - Guild ID
  * @param userId - User ID to ban
  * @param reason - Ban reason (from the X-Audit-Log-Reason header), or null
  * @param deleteMessageSeconds - Age window (seconds) of the user's messages to delete
+ * @returns false if the user was already banned
  */
 export function createGuildBan(
   db: Database,
@@ -124,28 +137,32 @@ export function createGuildBan(
   userId: string,
   reason: string | null,
   deleteMessageSeconds = 0
-): void {
-  const banUser = db.transaction(() => {
-    db.prepare(
-      `INSERT INTO guild_bans (guild_id, user_id, reason) VALUES (?, ?, ?)
-       ON CONFLICT(guild_id, user_id) DO UPDATE SET reason = excluded.reason`
-    ).run(guildId, userId, reason)
-    db.prepare(
-      'DELETE FROM member_roles WHERE guild_id = ? AND user_id = ?'
-    ).run(guildId, userId)
-    db.prepare(
-      'DELETE FROM guild_members WHERE guild_id = ? AND user_id = ?'
-    ).run(guildId, userId)
-    if (deleteMessageSeconds > 0) {
-      db.prepare(
-        `DELETE FROM messages
-         WHERE author_id = ?
-           AND channel_id IN (SELECT id FROM channels WHERE guild_id = ?)
-           AND created_at >= datetime('now', ?)`
-      ).run(userId, guildId, `-${deleteMessageSeconds} seconds`)
-    }
-  })
-  banUser()
+): boolean {
+  const isNew = getGuildBan(db, guildId, userId) === null
+  db.prepare(
+    `INSERT INTO guild_bans (guild_id, user_id, reason) VALUES (?, ?, ?)
+     ON CONFLICT(guild_id, user_id) DO UPDATE SET reason = excluded.reason`
+  ).run(guildId, userId, reason)
+
+  if (isNew) {
+    emitDispatch({
+      event: 'GUILD_BAN_ADD',
+      guildId,
+      data: { guild_id: guildId, user: getUserOrUnknown(db, userId) },
+    })
+  }
+  leaveGuild(db, guildId, userId)
+  if (deleteMessageSeconds > 0) {
+    deleteRecentMessages(db, guildId, userId, deleteMessageSeconds)
+  }
+  if (isNew) {
+    recordAuditLog(db, {
+      guildId,
+      actionType: AuditLogEvent.MemberBanAdd,
+      targetId: userId,
+    })
+  }
+  return isNew
 }
 
 /**
@@ -163,5 +180,16 @@ export function removeGuildBan(
   const result = db
     .prepare('DELETE FROM guild_bans WHERE guild_id = ? AND user_id = ?')
     .run(guildId, userId)
-  return result.changes > 0
+  if (result.changes === 0) return false
+  emitDispatch({
+    event: 'GUILD_BAN_REMOVE',
+    guildId,
+    data: { guild_id: guildId, user: getUserOrUnknown(db, userId) },
+  })
+  recordAuditLog(db, {
+    guildId,
+    actionType: AuditLogEvent.MemberBanRemove,
+    targetId: userId,
+  })
+  return true
 }

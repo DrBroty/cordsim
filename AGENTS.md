@@ -59,8 +59,10 @@ src/
 ├── routes/           # Hono route factories: createXxxRoutes(db, ...)
 ├── services/         # DB operation logic (called from routes and the Gateway)
 ├── validators/       # Request validation (errors follow the Discord spec format)
-├── gateway/          # Gateway WebSocket: server, session(+SessionManager), protocol, opcodes, dispatch, bus, intents, subscribe
+├── gateway/          # Gateway WebSocket: server, session(+SessionManager), commands (client opcodes), opcodes, bus, subscribe,
+│                     #   events (which intents/permissions/shard an event needs), deliver (who receives it), guild-create
 ├── test-helpers.ts   # createTestApp / createFullTestApp / createTestGatewayServer + seed* helpers
+├── test-gateway-scenario.ts # createGatewayScenario(): server with a guild, members and recording Gateway clients
 └── spec-contract.test.ts  # Ajv contract tests against the committed spec snapshot
 spec/       # openapi.json snapshot, manifest.ts, skip.ts, enum-noise.ts (spec-drift tracking)
 scripts/    # spec-fetch.ts, spec-diff.ts (CLI, invoked via tsx)
@@ -114,7 +116,7 @@ Use an in-memory DB (`:memory:`) so tests are independent.
 | Unit              | `src/xxx.test.ts`           | direct import (snowflake, errors, …)     |
 | Route             | `src/routes/xxx.test.ts`    | build a local Hono app + one route factory |
 | Contract          | `src/spec-contract.test.ts` | `createFullTestApp()`                    |
-| Gateway           | `src/gateway/*.test.ts`     | `createTestGatewayServer()`              |
+| Gateway           | `src/gateway/*.test.ts`     | `createGatewayScenario()` / `createTestGatewayServer()` |
 | Integration       | `src/integration.test.ts`   | multi-feature scenarios                  |
 
 Route tests mount just the factory under test and seed the DB with the
@@ -176,6 +178,9 @@ Notes:
 - **Docker healthcheck** uses `127.0.0.1` explicitly (busybox `wget` resolves `localhost` to IPv6 on Alpine).
 - **`@everyone` role**: auto-created at Guild creation with ID = Guild ID.
 - **Gateway auth** happens inside the IDENTIFY payload, not via HTTP headers.
+- **Every state change emits its Gateway event in the service**, via `emitDispatch` (`src/gateway/bus.ts`). A new event needs an entry in `src/gateway/events.ts` (intents, permissions, shard); `src/gateway/deliver.ts` decides per session who receives it.
+- **Audit log**: services call `recordAuditLog` (`src/services/audit-log.ts`). The acting user and the `X-Audit-Log-Reason` come from `currentActor()` (`src/lib/request-actor.ts`), set by the auth middleware; the `X-Cordsim-User` header lets a request act as another user.
+- **AutoMod** checks messages before they are stored: `saveModerated` in `src/services/auto-moderation-engine.ts`.
 - **HTTP interactions**: once an application has an Interactions Endpoint URL (`interaction_endpoints` table, set via `/_test/applications/:id/interactions-endpoint`), `createInteraction` no longer emits Gateway `INTERACTION_CREATE`; `/_test/interactions` delivers the interaction signed over HTTP (`src/services/interaction-delivery.ts`) and waits for the answer. Real Discord never sends both.
 
 ## Spec Drift Tracking

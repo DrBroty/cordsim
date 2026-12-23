@@ -5,11 +5,15 @@
  * reused by the message-list, single-message, and pin-list queries.
  */
 
+import { AuditLogEvent } from 'discord-api-types/v10'
 import type { Database } from '../db'
 import { snowflakeToTimestamp } from '../snowflake'
 import { toDiscordTimestamp } from '../timestamp'
-import { gatewayBus } from '../gateway/bus'
+import { emitDispatch, gatewayBus } from '../gateway/bus'
+import { currentActor } from '../lib/request-actor'
+import { recordAuditLog } from './audit-log'
 import { getGuildMember } from './guild-members'
+import { resolveMentions, type AllowedMentions } from './mentions'
 import {
   createPoll,
   getPollForMessage,
@@ -69,6 +73,9 @@ export interface MessageRow {
   referenced_message_id: string | null
   /** JSON array of message components (`[]` when none; optional for hand-built rows) */
   components?: string
+  /** JSON arrays of the mentioned user and role IDs */
+  mentions?: string
+  mention_roles?: string
   created_at: string
   edited_at: string | null
 }
@@ -106,6 +113,35 @@ interface ReactionAggRow {
   count: number
 }
 
+/** Emoji of a reaction */
+export interface ReactionEmoji {
+  /** Custom emoji ID (null for standard emoji) */
+  id: string | null
+  /** Emoji string (Unicode emoji or custom emoji name) */
+  name: string
+  /** Only present on animated custom emoji */
+  animated?: true
+}
+
+/**
+ * Converts an emoji as used in reaction URLs into an emoji object.
+ * @param db - Database
+ * @param emoji - Unicode emoji or `name:id` of a custom emoji
+ * @returns The emoji object
+ */
+export function toReactionEmoji(db: Database, emoji: string): ReactionEmoji {
+  const [, name, id] = /^(?:a:)?([^:]+):(\d+)$/.exec(emoji) ?? []
+  if (!id) return { id: null, name: emoji }
+  const row = db
+    .prepare('SELECT name, animated FROM emojis WHERE id = ?')
+    .get(id) as { name: string; animated: number } | undefined
+  return {
+    id,
+    name: row?.name ?? name,
+    ...(row?.animated === 1 && { animated: true }),
+  }
+}
+
 /** Reaction object */
 export interface ReactionObject {
   /** Reaction count */
@@ -125,42 +161,61 @@ export interface ReactionObject {
   /** Whether the requesting user super-reacted (always false in the mock) */
   me_burst: boolean
   /** Emoji information */
-  emoji: {
-    /** Custom emoji ID (null for standard emoji) */
-    id: string | null
-    /** Emoji string (Unicode emoji or custom emoji name) */
-    name: string
-  }
+  emoji: ReactionEmoji
   /** Hex colors used for super reactions (always empty in the mock) */
   burst_colors: string[]
+}
+
+/** User object embedded in a message as its author or as a mention */
+export interface MessageUserObject {
+  id: string
+  username: string
+  discriminator: string
+  bot: boolean
+  avatar: string | null
+  /** Public flags bitset (always 0 in the mock) */
+  public_flags: number
+  /** Account flags bitset (always 0 in the mock) */
+  flags: number
+  /** Display name (always null in the mock) */
+  global_name: string | null
+  /** Primary guild info (always null in the mock) */
+  primary_guild: string | null
+}
+
+/**
+ * Converts a user record into the object embedded in messages.
+ * @param user - User record
+ * @returns User object
+ */
+function toMessageUser(user: UserRow): MessageUserObject {
+  return {
+    id: user.id,
+    username: user.username,
+    discriminator: user.discriminator,
+    bot: user.bot === 1,
+    avatar: user.avatar,
+    public_flags: 0,
+    flags: 0,
+    global_name: null,
+    primary_guild: null,
+  }
 }
 
 /** Message object for API responses */
 export interface MessageObject {
   id: string
   channel_id: string
-  author: {
-    id: string
-    username: string
-    discriminator: string
-    bot: boolean
-    avatar: string | null
-    /** Public flags bitset (always 0 in the mock) */
-    public_flags: number
-    /** Account flags bitset (always 0 in the mock) */
-    flags: number
-    /** Display name (always null in the mock) */
-    global_name: string | null
-    /** Primary guild info (always null in the mock) */
-    primary_guild: string | null
-  }
+  author: MessageUserObject
   content: string
   timestamp: string
   edited_timestamp: string | null
   tts: boolean
   mention_everyone: boolean
-  mentions: never[]
-  mention_roles: never[]
+  /** Users mentioned in the message */
+  mentions: MessageUserObject[]
+  /** IDs of the roles mentioned in the message */
+  mention_roles: string[]
   attachments: AttachmentObject[]
   embeds: unknown[]
   /** Message components (stored as sent: buttons, select menus, Components V2) */
@@ -170,7 +225,7 @@ export interface MessageObject {
   pinned: boolean
   type: number
   flags: number
-  message_reference?: { message_id: string }
+  message_reference?: { type: number; channel_id: string; message_id: string }
   /** Webhook ID when the message was sent via a webhook */
   webhook_id?: string
   /** Poll attached to the message (omitted when the message has no poll) */
@@ -205,11 +260,11 @@ export function getGuildIdForChannel(
 }
 
 /**
- * Parses the stored components JSON of a message row.
+ * Parses a JSON array column of a message row.
  * @param raw - Stored JSON (may be undefined for rows from old databases)
- * @returns Components array (empty when missing or unreadable)
+ * @returns The array (empty when missing or unreadable)
  */
-function parseComponents(raw: string | undefined): unknown[] {
+function parseJsonArray(raw: string | undefined): unknown[] {
   if (!raw) return []
   try {
     const parsed = JSON.parse(raw) as unknown
@@ -225,9 +280,10 @@ function parseComponents(raw: string | undefined): unknown[] {
  * @param author - Author user record
  * @param embeds - Array of embed records
  * @param attachments - Array of attachment records
- * @param reactions - Array of reaction aggregation records
+ * @param reactions - Array of reactions with their counts
  * @param baseUrl - Base URL (for generating attachment URLs)
  * @param poll - Poll attached to the message, if any
+ * @param mentions - Records of the mentioned users
  * @returns Object for API responses
  */
 export function toMessageObject(
@@ -235,24 +291,15 @@ export function toMessageObject(
   author: UserRow,
   embeds: EmbedRow[],
   attachments: AttachmentRow[],
-  reactions: ReactionAggRow[],
+  reactions: { emoji: ReactionEmoji; count: number }[],
   baseUrl: string,
-  poll: PollObject | null = null
+  poll: PollObject | null = null,
+  mentions: UserRow[] = []
 ): MessageObject {
   const obj: MessageObject = {
     id: row.id,
     channel_id: row.channel_id,
-    author: {
-      id: author.id,
-      username: author.username,
-      discriminator: author.discriminator,
-      bot: author.bot === 1,
-      avatar: author.avatar,
-      public_flags: 0,
-      flags: 0,
-      global_name: null,
-      primary_guild: null,
-    },
+    author: toMessageUser(author),
     content: row.content,
     timestamp: toDiscordTimestamp(new Date(row.created_at)),
     edited_timestamp: row.edited_at
@@ -260,8 +307,8 @@ export function toMessageObject(
       : null,
     tts: row.tts === 1,
     mention_everyone: row.mention_everyone === 1,
-    mentions: [],
-    mention_roles: [],
+    mentions: mentions.map((user) => toMessageUser(user)),
+    mention_roles: parseJsonArray(row.mention_roles) as string[],
     attachments: attachments.map((a) => ({
       id: a.id,
       filename: a.filename,
@@ -273,12 +320,16 @@ export function toMessageObject(
     embeds: embeds
       .toSorted((a, b) => a.position - b.position)
       .map((e) => JSON.parse(e.data) as unknown),
-    components: parseComponents(row.components),
+    components: parseJsonArray(row.components),
     pinned: row.pinned === 1,
     type: row.type,
     flags: row.flags,
     ...(row.referenced_message_id && {
-      message_reference: { message_id: row.referenced_message_id },
+      message_reference: {
+        type: 0,
+        channel_id: row.channel_id,
+        message_id: row.referenced_message_id,
+      },
     }),
     // Add webhook_id to messages sent via webhook (author_id = webhook ID)
     ...(row.author_token === 'webhook' && { webhook_id: row.author_id }),
@@ -290,10 +341,7 @@ export function toMessageObject(
         count_details: { burst: 0, normal: r.count },
         me: false, // Always false in the mock (the requesting user is not identified)
         me_burst: false, // Super reactions are not simulated
-        emoji: {
-          id: null, // Always null because these are standard emoji
-          name: r.emoji,
-        },
+        emoji: r.emoji,
         burst_colors: [],
       })),
     }),
@@ -338,14 +386,22 @@ export function hydrateMessageRow(
 
   const poll = getPollForMessage(db, row.id)
 
+  const mentions = parseJsonArray(row.mentions)
+    .map((id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id))
+    .filter((user) => user !== undefined) as UserRow[]
+
   return toMessageObject(
     row,
     author,
     embeds,
     attachments,
-    reactions,
+    reactions.map(({ emoji, count }) => ({
+      emoji: toReactionEmoji(db, emoji),
+      count,
+    })),
     baseUrl,
-    poll
+    poll,
+    mentions
   )
 }
 
@@ -463,6 +519,20 @@ export interface MessageCreateParams {
   components?: unknown[] | null
   /** Poll to attach; persisted before the message is hydrated and dispatched */
   poll?: PollCreateParams
+  /** Which mentions in the message take effect */
+  allowedMentions?: AllowedMentions | null
+  /** Message type (default 0) */
+  type?: number
+}
+
+/**
+ * Checks whether a message was sent by a webhook or as an interaction
+ * response. Such messages only mention users by default.
+ * @param authorToken - Stored author token of the message
+ * @returns true for webhook and interaction messages
+ */
+function isWebhookMessage(authorToken: string | null): boolean {
+  return authorToken === 'webhook' || authorToken === 'interaction'
 }
 
 /**
@@ -479,18 +549,19 @@ export interface MessageCreateParams {
  * @param db - Database
  * @param guildId - Guild ID the message's channel belongs to, if any
  * @param authorId - Message author's user ID
- * @returns Guild member object, or undefined when not applicable
+ * @returns Partial guild member object, or undefined when not applicable
  */
 function dispatchMemberFor(
   db: Database,
   guildId: string | undefined,
   authorId: string
 ): Record<string, unknown> | undefined {
-  return guildId
-    ? ((getGuildMember(db, guildId, authorId) as Record<
-        string,
-        unknown
-      > | null) ?? undefined)
+  const member = guildId && getGuildMember(db, guildId, authorId)
+  // The user is already part of the message, so Discord leaves it out here.
+  return member
+    ? Object.fromEntries(
+        Object.entries(member).filter(([key]) => key !== 'user')
+      )
     : undefined
 }
 
@@ -499,6 +570,29 @@ export const MESSAGE_FLAGS = {
   /** Set when a message has been published to subscribed channels via crosspost */
   CROSSPOSTED: 1 << 1,
 } as const
+
+/**
+ * Converts a message into the form sent over the Gateway, where mentioned
+ * users carry their partial guild member.
+ * @param db - Database
+ * @param guildId - Guild of the message; undefined in DMs
+ * @param message - Message object
+ * @returns The event data
+ */
+function toEventMessage(
+  db: Database,
+  guildId: string | undefined,
+  message: MessageObject
+): Record<string, unknown> {
+  if (guildId === undefined) return { ...message }
+  return {
+    ...message,
+    mentions: message.mentions.map((user) => {
+      const member = dispatchMemberFor(db, guildId, user.id)
+      return member ? { ...user, member } : user
+    }),
+  }
+}
 
 /**
  * Creates a message.
@@ -512,10 +606,22 @@ export function createMessage(
   params: MessageCreateParams,
   baseUrl: string
 ): MessageObject {
+  const mentions = resolveMentions(db, {
+    guildId: getGuildIdForChannel(db, params.channelId),
+    channelId: params.channelId,
+    authorId: params.authorId,
+    content: params.content ?? '',
+    components: params.components ?? [],
+    allowedMentions: params.allowedMentions,
+    onlyUsersByDefault: isWebhookMessage(params.authorToken),
+  })
   db.transaction(() => {
     db.prepare(
-      `INSERT INTO messages (id, channel_id, author_id, author_token, content, tts, flags, referenced_message_id, components)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO messages
+         (id, channel_id, author_id, author_token, content, tts, flags,
+          referenced_message_id, components, type, mention_everyone,
+          mentions, mention_roles)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       params.messageId,
       params.channelId,
@@ -525,7 +631,11 @@ export function createMessage(
       params.tts ? 1 : 0,
       params.flags ?? 0,
       params.messageReference?.message_id ?? null,
-      JSON.stringify(params.components ?? [])
+      JSON.stringify(params.components ?? []),
+      params.type ?? 0,
+      mentions.everyone ? 1 : 0,
+      JSON.stringify(mentions.users),
+      JSON.stringify(mentions.roles)
     )
 
     const attachments = params.attachments ?? []
@@ -569,11 +679,26 @@ export function createMessage(
   gatewayBus.emit('message.create', {
     guildId,
     channelId: params.channelId,
-    message: msg as unknown as Record<string, unknown>,
+    message: toEventMessage(db, guildId, msg),
     member: dispatchMemberFor(db, guildId, params.authorId),
   })
 
   return msg
+}
+
+/**
+ * Announces the current state of a message.
+ * @param db - Database
+ * @param message - Message object
+ */
+export function emitMessageUpdate(db: Database, message: MessageObject): void {
+  const guildId = getGuildIdForChannel(db, message.channel_id)
+  gatewayBus.emit('message.update', {
+    guildId,
+    channelId: message.channel_id,
+    message: toEventMessage(db, guildId, message),
+    member: dispatchMemberFor(db, guildId, message.author.id),
+  })
 }
 
 /**
@@ -588,10 +713,11 @@ export function updateMessage(
   db: Database,
   messageId: string,
   payload: {
-    content?: string
+    content?: string | null
     embeds?: unknown[] | null
     flags?: number
     components?: unknown[] | null
+    allowed_mentions?: AllowedMentions | null
   },
   baseUrl: string
 ): MessageObject | null {
@@ -633,34 +759,34 @@ export function updateMessage(
     )
   }
 
-  const updated = getMessage(db, messageId, baseUrl)
-  if (updated) {
-    const guildId = getGuildIdForChannel(db, row.channel_id)
-    gatewayBus.emit('message.update', {
-      guildId,
+  if (payload.content !== undefined || payload.components !== undefined) {
+    const mentions = resolveMentions(db, {
+      guildId: getGuildIdForChannel(db, row.channel_id),
       channelId: row.channel_id,
-      message: updated as unknown as Record<string, unknown>,
-      member: dispatchMemberFor(db, guildId, row.author_id),
+      authorId: row.author_id,
+      content:
+        payload.content === undefined ? row.content : (payload.content ?? ''),
+      components:
+        payload.components === undefined
+          ? parseJsonArray(row.components)
+          : (payload.components ?? []),
+      allowedMentions: payload.allowed_mentions,
+      onlyUsersByDefault: isWebhookMessage(row.author_token),
     })
+    db.prepare(
+      `UPDATE messages SET mention_everyone = ?, mentions = ?, mention_roles = ?
+       WHERE id = ?`
+    ).run(
+      mentions.everyone ? 1 : 0,
+      JSON.stringify(mentions.users),
+      JSON.stringify(mentions.roles),
+      messageId
+    )
   }
-  return updated
-}
 
-/**
- * Public wrapper around the private dispatchMemberFor, for reuse by
- * services outside this module (e.g. polls) that need to attach a
- * Gateway dispatch's `member` field.
- * @param db - Database
- * @param guildId - Guild ID the relevant channel belongs to, if any
- * @param authorId - User ID to resolve as a guild member
- * @returns Guild member object, or undefined when not applicable
- */
-export function getDispatchMember(
-  db: Database,
-  guildId: string | undefined,
-  authorId: string
-): Record<string, unknown> | undefined {
-  return dispatchMemberFor(db, guildId, authorId)
+  const updated = getMessage(db, messageId, baseUrl)
+  if (updated) emitMessageUpdate(db, updated)
+  return updated
 }
 
 /**
@@ -677,10 +803,14 @@ export function deleteMessage(
   messageId: string,
   channelId?: string
 ): boolean {
-  // The row is gone after DELETE runs, so capture channel_id beforehand
+  // The row is gone after DELETE runs, so capture what is needed beforehand
   const target = db
-    .prepare('SELECT channel_id FROM messages WHERE id = ?')
-    .get(messageId) as { channel_id: string } | undefined
+    .prepare(
+      'SELECT channel_id, author_id, author_token FROM messages WHERE id = ?'
+    )
+    .get(messageId) as
+    | { channel_id: string; author_id: string; author_token: string | null }
+    | undefined
 
   const result =
     channelId === undefined
@@ -689,15 +819,85 @@ export function deleteMessage(
           .prepare('DELETE FROM messages WHERE id = ? AND channel_id = ?')
           .run(messageId, channelId)
 
-  if (target && result.changes > 0) {
-    gatewayBus.emit('message.delete', {
-      guildId: getGuildIdForChannel(db, target.channel_id),
-      channelId: target.channel_id,
-      messageId,
+  if (!target || result.changes === 0) return false
+  const guildId = getGuildIdForChannel(db, target.channel_id)
+  gatewayBus.emit('message.delete', {
+    guildId,
+    channelId: target.channel_id,
+    messageId,
+  })
+  // Discord only logs users deleting somebody else's message, not bots.
+  const actor = currentActor()
+  if (
+    guildId !== undefined &&
+    actor !== undefined &&
+    target.author_id !== actor.userId &&
+    target.author_token !== 'webhook' &&
+    db.prepare('SELECT 1 FROM users WHERE id = ? AND bot = 0').get(actor.userId)
+  ) {
+    recordAuditLog(db, {
+      guildId,
+      actionType: AuditLogEvent.MessageDelete,
+      targetId: target.author_id,
+      options: { channel_id: target.channel_id, count: '1' },
     })
   }
+  return true
+}
 
-  return result.changes > 0
+/**
+ * Deletes several messages of a channel at once (MESSAGE_DELETE_BULK).
+ * @param db - Database
+ * @param channelId - Channel ID
+ * @param messageIds - Message IDs; those not in the channel are ignored
+ * @returns IDs of the deleted messages
+ */
+export function deleteMessages(
+  db: Database,
+  channelId: string,
+  messageIds: readonly string[]
+): string[] {
+  const statement = db.prepare(
+    'DELETE FROM messages WHERE id = ? AND channel_id = ?'
+  )
+  const deleted = db.transaction(() =>
+    messageIds.filter((id) => statement.run(id, channelId).changes > 0)
+  )()
+  if (deleted.length === 0) return []
+  const guildId = getGuildIdForChannel(db, channelId)
+  emitDispatch({
+    event: 'MESSAGE_DELETE_BULK',
+    guildId,
+    channelId,
+    data: {
+      ids: deleted,
+      channel_id: channelId,
+      ...(guildId !== undefined && { guild_id: guildId }),
+    },
+  })
+  return deleted
+}
+
+/**
+ * Bulk-deletes messages on request of a moderator and logs it.
+ * @param db - Database
+ * @param channelId - Channel ID
+ * @param messageIds - Message IDs; those not in the channel are ignored
+ */
+export function bulkDeleteMessages(
+  db: Database,
+  channelId: string,
+  messageIds: readonly string[]
+): void {
+  const deleted = deleteMessages(db, channelId, messageIds)
+  const guildId = getGuildIdForChannel(db, channelId)
+  if (guildId === undefined || deleted.length === 0) return
+  recordAuditLog(db, {
+    guildId,
+    actionType: AuditLogEvent.MessageBulkDelete,
+    targetId: channelId,
+    options: { count: String(deleted.length) },
+  })
 }
 
 /** Two-week timestamp (milliseconds) */

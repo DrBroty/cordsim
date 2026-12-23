@@ -5,6 +5,17 @@ import type { GatewayPayload } from './protocol'
 /** Maximum number of events retained in the replay buffer */
 const REPLAY_BUFFER_SIZE = 100
 
+/** Member count from which a guild counts as large unless IDENTIFY says otherwise */
+export const DEFAULT_LARGE_THRESHOLD = 50
+
+/** Presence a client set in IDENTIFY or with Update Presence (op 3) */
+export interface SessionPresence {
+  /** `online`, `dnd`, `idle`, `invisible` or `offline` */
+  status: string
+  /** Activity objects as sent by the client */
+  activities: unknown[]
+}
+
 /** Represents a single Gateway connection (session) */
 export interface Session {
   /** Session ID (used when resuming) */
@@ -25,6 +36,14 @@ export interface Session {
   heartbeatTimer: NodeJS.Timeout | undefined
   /** Timestamp of the last received Heartbeat (ms epoch) */
   lastHeartbeatAt: number
+  /** `[shard_id, num_shards]` sent in IDENTIFY; undefined without sharding */
+  shard: [number, number] | undefined
+  /** Member count from which a guild counts as large for this session */
+  largeThreshold: number
+  /** The bot's presence on this connection */
+  presence: SessionPresence
+  /** Channels last sent to this session with obfuscated metadata */
+  obfuscatedChannels: Set<string>
 }
 
 /**
@@ -45,6 +64,9 @@ export class SessionManager {
     token: string
     intents: number
     ws: WebSocket
+    shard?: [number, number]
+    largeThreshold?: number
+    presence?: SessionPresence | null
   }): Session {
     const session: Session = {
       sessionId: randomUUID().replaceAll('-', ''),
@@ -56,6 +78,10 @@ export class SessionManager {
       replayBuffer: [],
       heartbeatTimer: undefined,
       lastHeartbeatAt: Date.now(),
+      shard: params.shard,
+      largeThreshold: params.largeThreshold ?? DEFAULT_LARGE_THRESHOLD,
+      presence: params.presence ?? { status: 'online', activities: [] },
+      obfuscatedChannels: new Set(),
     }
     this.sessionsById.set(session.sessionId, session)
     const set = this.sessionIdsByBotId.get(session.botId) ?? new Set<string>()
