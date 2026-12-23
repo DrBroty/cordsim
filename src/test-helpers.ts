@@ -761,6 +761,7 @@ export async function createTestGatewayServer(): Promise<{
   const db = initializeDatabase(':memory:') // same DB initialization as the existing createTestApp
   const { app, wss, sessionManager, unsubscribeGateway } = buildApp(db, {
     baseUrl: 'http://localhost:0',
+    uploadPath: TEST_UPLOAD_PATH,
     disableAuth: false,
   })
 
