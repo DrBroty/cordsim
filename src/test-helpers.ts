@@ -351,12 +351,16 @@ export function createContractFixture(db: Database): ContractFixture {
     `INSERT INTO auto_moderation_rules
        (id, guild_id, creator_id, name, event_type, trigger_type,
         trigger_metadata, actions)
-     VALUES (?, ?, ?, 'Fixture moderation', 1, 4, ?, ?)`
+     VALUES (?, ?, ?, 'Fixture moderation', 1, 1, ?, ?)`
   ).run(
     autoModerationRuleId,
     guildId,
     userId,
-    JSON.stringify({ allow_list: [], presets: [1] }),
+    JSON.stringify({
+      keyword_filter: ['fixture-blocked-word'],
+      regex_patterns: [],
+      allow_list: [],
+    }),
     JSON.stringify([{ type: 1, metadata: { custom_message: 'blocked' } }])
   )
   const addableMemberId = generateSnowflake()

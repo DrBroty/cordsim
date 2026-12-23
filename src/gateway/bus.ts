@@ -1,4 +1,24 @@
 import { EventEmitter } from 'node:events'
+import type { GatewayEventName } from './events'
+
+/** A Gateway event on its way from the REST services to the sessions */
+export interface GatewayDispatch {
+  /** Event name as sent in the payload's `t` field */
+  event: GatewayEventName
+  /** Event data (the payload's `d` field) */
+  data: Record<string, unknown>
+  /** Guild the event happened in; omitted for DMs and application events */
+  guildId?: string
+  /** Channel whose visibility decides who receives the event */
+  channelId?: string
+  /** Limits the event to a single application (bot user ID) */
+  applicationId?: string
+  /**
+   * Bot user IDs that receive the event regardless of guild membership. Used
+   * when the membership is already gone, e.g. for GUILD_DELETE.
+   */
+  recipients?: string[]
+}
 
 /** Mapping of event names to their payloads exchanged over gatewayBus */
 export interface GatewayBusEvents {
@@ -27,6 +47,10 @@ export interface GatewayBusEvents {
     messageId: string
     userId: string
     emoji: Record<string, unknown>
+    /** Member who reacted; omitted in DMs */
+    member?: Record<string, unknown>
+    /** ID of the user who wrote the message */
+    messageAuthorId?: string
   }
   'message.reaction.remove': {
     guildId: string | undefined
@@ -53,6 +77,7 @@ export interface GatewayBusEvents {
     applicationId: string
     interaction: Record<string, unknown>
   }
+  dispatch: GatewayDispatch
 }
 
 /**
@@ -110,3 +135,11 @@ export const gatewayBus = new TypedGatewayBus()
 // trigger Node's max-listeners warning (leaves headroom for more concurrent
 // sessions).
 gatewayBus.setMaxListeners(50)
+
+/**
+ * Sends a Gateway event to every session that may receive it.
+ * @param dispatch - The event, its data and where it happened
+ */
+export function emitDispatch(dispatch: GatewayDispatch): void {
+  gatewayBus.emit('dispatch', dispatch)
+}

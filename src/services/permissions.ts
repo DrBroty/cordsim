@@ -7,12 +7,12 @@
  */
 
 import type { Database } from '../db'
-import { getChannelOverwrites } from './channels'
+import { getChannelOverwrites, type ChannelOverwriteObject } from './channels'
 
 const ADMINISTRATOR = 1n << 3n
 
 /** Every defined permission bit; returned for owners and administrators. */
-const ALL_PERMISSIONS = (1n << 64n) - 1n
+export const ALL_PERMISSIONS = (1n << 64n) - 1n
 
 /** Overwrite target type for a member (0 is a role) */
 const OVERWRITE_TYPE_MEMBER = 1
@@ -42,7 +42,7 @@ function readRolePermissions(
  * @param userId - Member user ID
  * @returns Role IDs
  */
-function readMemberRoleIds(
+export function readMemberRoleIds(
   db: Database,
   guildId: string,
   userId: string
@@ -117,25 +117,23 @@ export function getGuildRolePermissions(
 }
 
 /**
- * Computes a member's permissions in a channel, applying the channel's
- * overwrites in the order @everyone, roles, member.
- * @param db - Database
- * @param guildId - Guild ID the channel belongs to
- * @param channelId - Channel ID
+ * Applies a channel's overwrites to a member's guild-level permissions in the
+ * order @everyone, roles, member.
+ * @param base - Guild-level permissions
+ * @param overwrites - Overwrites of the channel
+ * @param guildId - Guild ID (also the ID of the @everyone role)
+ * @param roleIds - IDs of the roles assigned to the member
  * @param userId - Member user ID
- * @returns The bitfield, or null if the user is not a member of the guild
+ * @returns The permissions in the channel
  */
-export function getChannelMemberPermissions(
-  db: Database,
+export function applyChannelOverwrites(
+  base: bigint,
+  overwrites: ChannelOverwriteObject[],
   guildId: string,
-  channelId: string,
+  roleIds: ReadonlySet<string>,
   userId: string
-): bigint | null {
-  const base = getGuildMemberPermissions(db, guildId, userId)
-  if (base === null || base === ALL_PERMISSIONS) return base
-
-  const overwrites = getChannelOverwrites(db, channelId)
-  const roleIds = new Set(readMemberRoleIds(db, guildId, userId))
+): bigint {
+  if (base === ALL_PERMISSIONS) return base
   let permissions = base
 
   const everyone = overwrites.find(
@@ -175,6 +173,52 @@ export function getChannelMemberPermissions(
 }
 
 /**
+ * Resolves the channel whose overwrites apply: threads have none of their own
+ * and inherit the permissions of their parent channel.
+ * @param db - Database
+ * @param channelId - Channel or thread ID
+ * @returns The ID of the channel carrying the overwrites
+ */
+export function resolvePermissionChannelId(
+  db: Database,
+  channelId: string
+): string {
+  const row = db
+    .prepare(
+      'SELECT parent_id FROM channels WHERE id = ? AND type IN (10, 11, 12)'
+    )
+    .get(channelId) as { parent_id: string | null } | undefined
+  return row?.parent_id ?? channelId
+}
+
+/**
+ * Computes a member's permissions in a channel. Threads inherit the
+ * permissions of their parent channel.
+ * @param db - Database
+ * @param guildId - Guild ID the channel belongs to
+ * @param channelId - Channel ID
+ * @param userId - Member user ID
+ * @returns The bitfield, or null if the user is not a member of the guild
+ */
+export function getChannelMemberPermissions(
+  db: Database,
+  guildId: string,
+  channelId: string,
+  userId: string
+): bigint | null {
+  const base = getGuildMemberPermissions(db, guildId, userId)
+  return base === null || base === ALL_PERMISSIONS
+    ? base
+    : applyChannelOverwrites(
+        base,
+        getChannelOverwrites(db, resolvePermissionChannelId(db, channelId)),
+        guildId,
+        new Set(readMemberRoleIds(db, guildId, userId)),
+        userId
+      )
+}
+
+/**
  * Computes the permissions a role grants in a channel: the guild-level
  * permissions with the @everyone overwrite and then the role's own overwrite.
  * @param db - Database
@@ -192,7 +236,10 @@ export function getChannelRolePermissions(
   const base = getGuildRolePermissions(db, guildId, roleId)
   if (base === null || base === ALL_PERMISSIONS) return base
 
-  const overwrites = getChannelOverwrites(db, channelId)
+  const overwrites = getChannelOverwrites(
+    db,
+    resolvePermissionChannelId(db, channelId)
+  )
   let permissions = base
 
   const targetIds = roleId === guildId ? [guildId] : [guildId, roleId]

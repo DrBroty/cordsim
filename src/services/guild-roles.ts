@@ -5,9 +5,23 @@
  */
 
 import type { Database } from '../db'
-// Used for compile-time type drift detection.
-import type { APIRole } from 'discord-api-types/v10'
+import {
+  AuditLogEvent,
+  // Used for compile-time type drift detection.
+  type APIRole,
+} from 'discord-api-types/v10'
 import { gatewayBus } from '../gateway/bus'
+import { diffChanges, recordAuditLog } from './audit-log'
+
+/** Role properties whose changes appear in the audit log */
+const AUDITED_ROLE_KEYS = [
+  'name',
+  'permissions',
+  'color',
+  'colors',
+  'hoist',
+  'mentionable',
+]
 
 /**
  * Compile-time guard: ensures the safe-field subset of RoleObject is
@@ -192,6 +206,12 @@ export function createRole(db: Database, params: RoleCreateParams): RoleObject {
     guildId: params.guildId,
     role: role as unknown as Record<string, unknown>,
   })
+  recordAuditLog(db, {
+    guildId: params.guildId,
+    actionType: AuditLogEvent.RoleCreate,
+    targetId: role.id,
+    changes: diffChanges(AUDITED_ROLE_KEYS, null, role),
+  })
 
   return role
 }
@@ -221,7 +241,6 @@ export interface RoleUpdateParams {
   color?: number
   hoist?: boolean
   mentionable?: boolean
-  position?: number
 }
 
 /**
@@ -253,7 +272,6 @@ export function updateRole(
     ...(payload.mentionable !== undefined && {
       mentionable: payload.mentionable ? 1 : 0,
     }),
-    ...(payload.position !== undefined && { position: payload.position }),
   }
 
   if (Object.keys(updates).length > 0) {
@@ -275,12 +293,56 @@ export function updateRole(
     guildId,
     role: role as unknown as Record<string, unknown>,
   })
+  const changes = diffChanges(AUDITED_ROLE_KEYS, toRoleObject(current), role)
+  if (changes.length > 0) {
+    recordAuditLog(db, {
+      guildId,
+      actionType: AuditLogEvent.RoleUpdate,
+      targetId: roleId,
+      changes,
+    })
+  }
 
   return role
 }
 
 /**
- * Deletes a role.
+ * Moves several roles of a guild at once.
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param positions - New positions; unknown roles are ignored
+ */
+export function updateRolePositions(
+  db: Database,
+  guildId: string,
+  positions: readonly { id: string; position: number }[]
+): void {
+  const moved: RoleObject[] = []
+  for (const { id, position } of positions) {
+    const { changes } = db
+      .prepare(
+        'UPDATE roles SET position = ? WHERE id = ? AND guild_id = ? AND position != ?'
+      )
+      .run(position, id, guildId, position)
+    const role = getRole(db, guildId, id)
+    if (role && changes > 0) moved.push(role)
+  }
+  if (moved.length === 0) return
+  for (const role of moved) {
+    gatewayBus.emit('guild.role.update', {
+      guildId,
+      role: role as unknown as Record<string, unknown>,
+    })
+  }
+  recordAuditLog(db, {
+    guildId,
+    actionType: AuditLogEvent.RolePositionUpdate,
+    options: { count: String(moved.length) },
+  })
+}
+
+/**
+ * Deletes a role and the channel overwrites that refer to it.
  * @param db - Database
  * @param guildId - Guild ID
  * @param roleId - Role ID
@@ -291,14 +353,19 @@ export function deleteRole(
   guildId: string,
   roleId: string
 ): boolean {
-  const result = db
-    .prepare('DELETE FROM roles WHERE id = ? AND guild_id = ?')
-    .run(roleId, guildId)
-  const deleted = result.changes > 0
+  const role = getRole(db, guildId, roleId)
+  if (!role) return false
+  db.transaction(() => {
+    db.prepare('DELETE FROM roles WHERE id = ?').run(roleId)
+    db.prepare('DELETE FROM channel_overwrites WHERE id = ?').run(roleId)
+  })()
 
-  if (deleted) {
-    gatewayBus.emit('guild.role.delete', { guildId, roleId })
-  }
-
-  return deleted
+  gatewayBus.emit('guild.role.delete', { guildId, roleId })
+  recordAuditLog(db, {
+    guildId,
+    actionType: AuditLogEvent.RoleDelete,
+    targetId: roleId,
+    changes: diffChanges(AUDITED_ROLE_KEYS, role, null),
+  })
+  return true
 }

@@ -7,6 +7,15 @@
 
 import type { Context, Next } from 'hono'
 import type { Database } from '../db'
+import { parseAuditLogReason, runAsActor } from '../lib/request-actor'
+
+/**
+ * Request header naming the user a request is performed as. Only the mock
+ * knows it: it lets tests use the whole REST API as a regular guild member,
+ * e.g. to delete another user's message or to change a role, while the token
+ * still selects the bot whose guilds are accessed.
+ */
+export const ACT_AS_HEADER = 'X-Cordsim-User'
 
 /**
  * Path prefixes that do not require authentication
@@ -95,6 +104,50 @@ function createDummyBot(token: string): BotRecord {
 }
 
 /**
+ * Runs the rest of an authenticated request as its acting user.
+ * @param c - Request context
+ * @param userId - ID of the acting user
+ * @param next - Next handler
+ */
+async function proceedAs(
+  c: Context<AppEnv>,
+  userId: string,
+  next: Next
+): Promise<undefined> {
+  const reason = parseAuditLogReason(c.req.header('X-Audit-Log-Reason'))
+  await runAsActor({ userId, reason }, next)
+}
+
+/**
+ * Runs the rest of a bot-authenticated request, as another user if the
+ * request asks for it.
+ * @param db - Database
+ * @param c - Request context
+ * @param bot - The authenticated bot
+ * @param next - Next handler
+ * @returns An error response if the requested user does not exist
+ */
+async function proceedAsBot(
+  db: Database,
+  c: Context<AppEnv>,
+  bot: BotRecord,
+  next: Next
+): Promise<undefined | Response> {
+  const userId = c.req.header(ACT_AS_HEADER) ?? bot.user_id
+  if (
+    userId !== bot.user_id &&
+    !db.prepare('SELECT 1 FROM users WHERE id = ?').get(userId)
+  ) {
+    return c.json(
+      { message: `400: Unknown user in ${ACT_AS_HEADER}`, code: 0 },
+      400
+    )
+  }
+  c.set('bot', { ...bot, user_id: userId })
+  await proceedAs(c, userId, next)
+}
+
+/**
  * Creates a Bot/Bearer token authentication middleware.
  * @param db - Database
  * @param disableAuth - When true, any token is allowed
@@ -130,16 +183,12 @@ export const createAuthMiddleware =
         .get(token) as BotRecord | undefined
 
       if (bot) {
-        c.set('bot', bot)
-        await next()
-        return
+        return await proceedAsBot(db, c, bot, next)
       }
 
       // Auth-disabled mode: treat tokens not in the DB as a default Bot
       if (disableAuth) {
-        c.set('bot', createDummyBot(token))
-        await next()
-        return
+        return await proceedAsBot(db, c, createDummyBot(token), next)
       }
 
       return c.json({ message: '401: Unauthorized', code: 0 }, 401)
@@ -156,7 +205,7 @@ export const createAuthMiddleware =
 
       if (accessToken) {
         c.set('accessToken', accessToken)
-        await next()
+        await proceedAs(c, accessToken.user_id ?? accessToken.client_id, next)
         return
       }
 
@@ -168,7 +217,7 @@ export const createAuthMiddleware =
           user_id: '000000000000000000',
           scope: '',
         } satisfies AccessTokenRecord)
-        await next()
+        await proceedAs(c, '000000000000000000', next)
         return
       }
 
@@ -177,11 +226,7 @@ export const createAuthMiddleware =
 
     // Unrecognized authorization scheme: allow through as a dummy Bot when
     // authentication is disabled, otherwise reject.
-    if (disableAuth) {
-      c.set('bot', createDummyBot(authorization))
-      await next()
-      return
-    }
-
-    return c.json({ message: '401: Unauthorized', code: 0 }, 401)
+    return disableAuth
+      ? await proceedAsBot(db, c, createDummyBot(authorization), next)
+      : c.json({ message: '401: Unauthorized', code: 0 }, 401)
   }

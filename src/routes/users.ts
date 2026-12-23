@@ -13,6 +13,7 @@ import {
   getApplication,
   updateBotUser,
 } from '../services/users'
+import { leaveGuild } from '../services/guild-members'
 import { getBotGuilds } from '../services/guilds'
 import {
   getOrCreateDmChannel,
@@ -176,7 +177,7 @@ export function createUserRoutes(db: Database): Hono<AppEnv> {
       return c.json({ message: '401: Unauthorized', code: 0 }, 401)
     }
 
-    const guilds = getBotGuilds(db, bot.token)
+    const guilds = getBotGuilds(db, bot.token, bot.user_id)
     return c.json(guilds)
   })
 
@@ -309,10 +310,13 @@ export function createUserRoutes(db: Database): Hono<AppEnv> {
   app.delete('/users/@me/guilds/:guildId', (c) => {
     const bot = c.get('bot')
     if (!bot) return c.json({ message: '401: Unauthorized', code: 0 }, 401)
-    db.prepare(
-      'DELETE FROM guild_members WHERE guild_id = ? AND user_id = ?'
-    ).run(c.req.param('guildId'), bot.user_id)
-    return c.body(null, 204)
+    return leaveGuild(db, c.req.param('guildId'), bot.user_id)
+      ? c.body(null, 204)
+      : c.json(
+          discordError(DiscordErrorCode.UNKNOWN_GUILD, 'Unknown Guild', 404)
+            .body,
+          404
+        )
   })
 
   app.get('/users/@me/guilds/:guildId/member', (c) => {

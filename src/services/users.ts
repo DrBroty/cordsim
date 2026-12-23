@@ -5,6 +5,7 @@
  */
 
 import type { Database } from '../db'
+import { emitDispatch } from '../gateway/bus'
 import type { CurrentUserUpdatePayload } from '../validators/user'
 import { getInteractionEndpoint } from './interaction-endpoints'
 // Used for compile-time type drift detection.
@@ -154,7 +155,15 @@ export function updateBotUser(
   })
   applyUpdate()
 
-  return getBotUser(db, botToken)
+  const updated = getBotUser(db, botToken)
+  if (updated) {
+    emitDispatch({
+      event: 'USER_UPDATE',
+      applicationId: bot.user_id,
+      data: { ...updated },
+    })
+  }
+  return updated
 }
 
 /**
@@ -187,6 +196,30 @@ export function getUser(db: Database, userId: string): UserObject | null {
         primary_guild: null,
       }
     : null
+}
+
+/**
+ * Retrieves a user, falling back to a minimal schema-valid user when it is
+ * not present in the `users` table (e.g. Discord allows banning users who
+ * are not, or never were, guild members).
+ * @param db - Database
+ * @param userId - User ID
+ * @returns User object
+ */
+export function getUserOrUnknown(db: Database, userId: string): UserObject {
+  return (
+    getUser(db, userId) ?? {
+      id: userId,
+      username: 'Unknown User',
+      discriminator: '0',
+      avatar: null,
+      bot: false,
+      flags: 0,
+      public_flags: 0,
+      global_name: null,
+      primary_guild: null,
+    }
+  )
 }
 
 /**

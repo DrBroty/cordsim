@@ -15,6 +15,7 @@ import {
   removeGuildBan,
 } from '../services/guild-bans'
 import { validateBanCreate, type BanCreatePayload } from '../validators/guild'
+import { parseAuditLogReason } from '../lib/request-actor'
 import { requireEntity, parseLimitQuery } from '../lib/route-helpers'
 
 /**
@@ -94,7 +95,7 @@ export function createGuildBanRoutes(db: Database): Hono {
       return c.json(validationError(errors).body, 400)
     }
 
-    const reason = c.req.header('X-Audit-Log-Reason') ?? null
+    const reason = parseAuditLogReason(c.req.header('X-Audit-Log-Reason'))
     // Discord accepts either delete_message_seconds or the deprecated
     // delete_message_days; normalize both to a seconds window.
     const deleteMessageSeconds =

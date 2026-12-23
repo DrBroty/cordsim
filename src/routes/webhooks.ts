@@ -4,6 +4,7 @@
  * Implements the /webhooks/* endpoints.
  */
 
+import type { AllowedMentions } from '../services/mentions'
 import { Hono } from 'hono'
 import type { Database } from '../db'
 import { DiscordErrorCode, discordError, validationError } from '../errors'
@@ -88,6 +89,8 @@ function createFollowupOrWebhookMessage(
           embeds: payload.embeds as unknown[] | undefined,
           components: payload.components as unknown[] | null | undefined,
           flags: payload.flags as number | undefined,
+          allowedMentions: payload.allowed_mentions as
+            AllowedMentions | null | undefined,
           poll: pollParams(payload),
         },
         baseUrl
@@ -104,6 +107,8 @@ function createFollowupOrWebhookMessage(
           embeds: payload.embeds as unknown[] | undefined,
           components: payload.components as unknown[] | null | undefined,
           flags: payload.flags as number | undefined,
+          allowedMentions: payload.allowed_mentions as
+            AllowedMentions | null | undefined,
           poll: pollParams(payload),
         },
         baseUrl
@@ -513,6 +518,7 @@ export function createWebhookRoutes(db: Database, baseUrl: string): Hono {
       content?: string
       embeds?: unknown[]
       components?: unknown[] | null
+      allowed_mentions?: AllowedMentions | null
     }>()
     const edited = updateMessage(db, messageId, payload, baseUrl)
     // Editing the deferred placeholder ends the "thinking..." state
@@ -604,6 +610,7 @@ export function createWebhookRoutes(db: Database, baseUrl: string): Hono {
       content?: string
       embeds?: unknown[]
       components?: unknown[] | null
+      allowed_mentions?: AllowedMentions | null
     }>()
 
     const updated = updateMessage(db, messageId, payload, baseUrl)

@@ -7,6 +7,7 @@
  */
 
 import type { Database } from '../db'
+import type { AllowedMentions } from './mentions'
 import { generateSnowflake } from '../snowflake'
 import { gatewayBus } from '../gateway/bus'
 import { getGuildMember } from './guild-members'
@@ -265,6 +266,7 @@ export interface InteractionCallbackPayload {
     tts?: boolean
     flags?: number
     components?: unknown[]
+    allowed_mentions?: AllowedMentions | null
   }
 }
 
@@ -340,6 +342,7 @@ export function handleInteractionCallback(
         embeds: payload.data?.embeds,
         flags: payload.data?.flags,
         components: payload.data?.components,
+        allowedMentions: payload.data?.allowed_mentions,
       },
       baseUrl
     )
@@ -357,6 +360,7 @@ export function handleInteractionCallback(
         embeds: payload.data?.embeds,
         flags: payload.data?.flags,
         components: payload.data?.components,
+        allowed_mentions: payload.data?.allowed_mentions,
       },
       baseUrl
     )

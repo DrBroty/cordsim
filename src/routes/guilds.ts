@@ -8,15 +8,22 @@
 import { Hono } from 'hono'
 import type { Database } from '../db'
 import { DiscordErrorCode, discordError, validationError } from '../errors'
-import { getGuild, updateGuild, deleteGuild } from '../services/guilds'
+import {
+  getGuild,
+  updateGuild,
+  deleteGuild,
+  type GuildUpdateParams,
+} from '../services/guilds'
 import { getGuildChannels, createGuildChannel } from '../services/channels'
 import { getGuildWebhooks } from '../services/webhooks'
 import {
   validateChannelCreate,
   validateGuildName,
+  validateGuildSettings,
   GUILD_LIMITS,
   type ChannelCreatePayload,
 } from '../validators/guild'
+import { normalizeChannelOverwrites } from '../validators/channel'
 import { requireEntity, parseJsonBody } from '../lib/route-helpers'
 import { createGuildRoleRoutes } from './guild-roles'
 import { createGuildMemberRoutes } from './guild-members'
@@ -55,21 +62,22 @@ export function createGuildRoutes(db: Database): Hono {
     // empty (no-op) payload rather than crashing on JSON.parse of an empty
     // body (same idiom as PATCH /users/@me and POST .../bans).
     const parsed: unknown = await c.req.json().catch(() => ({}))
-    const payload: { name?: string } =
+    const payload: GuildUpdateParams =
       typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
         ? parsed
         : {}
 
-    if (payload.name !== undefined) {
-      const errors = validateGuildName(payload.name)
-      if (Object.keys(errors).length > 0) {
-        return c.json(validationError(errors).body, 400)
-      }
+    const errors = {
+      ...(payload.name !== undefined && validateGuildName(payload.name)),
+      ...validateGuildSettings(payload),
+    }
+    if (Object.keys(errors).length > 0) {
+      return c.json(validationError(errors).body, 400)
     }
 
     const updated = requireEntity(
       c,
-      updateGuild(db, guildId, { name: payload.name }),
+      updateGuild(db, guildId, payload),
       DiscordErrorCode.UNKNOWN_GUILD,
       'Unknown Guild'
     )
@@ -145,6 +153,14 @@ export function createGuildRoutes(db: Database): Hono {
       nsfw: payload.nsfw,
       parentId: payload.parent_id,
       position: payload.position ?? channels.length,
+      rateLimitPerUser: payload.rate_limit_per_user,
+      bitrate: payload.bitrate,
+      userLimit: payload.user_limit,
+      rtcRegion: payload.rtc_region,
+      videoQualityMode: payload.video_quality_mode,
+      permissionOverwrites: normalizeChannelOverwrites(
+        payload.permission_overwrites
+      ),
     })
 
     return c.json(newChannel, 201)

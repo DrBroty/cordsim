@@ -1,67 +1,86 @@
 import { Hono } from 'hono'
 import type { Context, MiddlewareHandler } from 'hono'
 import type { Database } from '../db'
-import { runInTransaction } from '../db'
 import { DiscordErrorCode, validationError } from '../errors'
 import type { AppEnv } from '../middleware/auth'
+import { parseAuditLogReason } from '../lib/request-actor'
 import { parseJsonBody } from '../lib/route-helpers'
 import { getGuild } from '../services/guilds'
 import {
+  addGuildMember,
+  findPrunableMembers,
   getGuildMember,
   getGuildMembers,
-  updateGuildMember,
+  pruneGuildMembers,
 } from '../services/guild-members'
-import { getGuildRoles, getRole, updateRole } from '../services/guild-roles'
-import { listVoiceRegions } from '../services/catalog'
-import { getGuildEmojis } from '../services/guild-emojis'
-import { toThreadMemberObject, toThreadObject } from '../services/threads'
-import type { ThreadMemberRow, ThreadRow } from '../services/threads'
+import {
+  getGuildRoles,
+  getRole,
+  updateRolePositions,
+} from '../services/guild-roles'
+import { getAuditLog } from '../services/audit-log-response'
 import {
   createAutoModerationRule,
+  deleteAutoModerationRule,
+  getAutoModerationRule,
+  listAutoModerationRules,
+  updateAutoModerationRule,
+} from '../services/auto-moderation'
+import {
+  updateChannelPositions,
+  type ChannelPositionParams,
+} from '../services/channels'
+import { createGuildBan } from '../services/guild-bans'
+import {
+  getGuildVoiceState,
+  normalizeRequestToSpeak,
+  updateVoiceState,
+} from '../services/voice-states'
+import { validateAutoModerationRule } from '../validators/auto-moderation'
+import { listVoiceRegions } from '../services/catalog'
+import { getGuildEmojis } from '../services/guild-emojis'
+import { getActiveThreadsForUser } from '../services/threads'
+import {
   createGuildScheduledEvent,
   createGuildSoundboardSound,
   createGuildSticker,
   createGuildTemplate,
   createScheduledEventException,
-  deleteAutoModerationRule,
   deleteGuildScheduledEvent,
   deleteGuildSoundboardSound,
   deleteGuildSticker,
   deleteGuildTemplate,
   deleteScheduledEventException,
-  getAutoModerationRule,
   getGuildOnboarding,
   getGuildPresentation,
   getGuildScheduledEvent,
   getGuildSoundboardSound,
   getGuildSticker,
   getGuildTemplate,
-  getGuildVoiceState,
   getGuildWelcomeScreen,
   getGuildWidget,
   getGuildWidgetJson,
   getScheduledEventException,
   getScheduledEventUserCounts,
-  listAutoModerationRules,
   listGuildScheduledEvents,
   listGuildSoundboardSounds,
   listGuildStickers,
   listGuildTemplates,
   listScheduledEventUsers,
   setGuildOnboarding,
-  setGuildVoiceState,
   setGuildWelcomeScreen,
   setGuildWidget,
-  updateAutoModerationRule,
   updateGuildScheduledEvent,
   updateGuildSoundboardSound,
   updateGuildSticker,
   updateGuildTemplate,
   updateScheduledEventException,
 } from '../services/guild-advanced'
-import { generateSnowflake } from '../snowflake'
 
 type JsonObject = Record<string, unknown>
+
+/** Users one bulk ban can name */
+const MAX_BULK_BANS = 200
 
 const SNOWFLAKE_PATTERN = /^(0|[1-9][0-9]*)$/
 const WIDGET_PNG = Uint8Array.from(
@@ -199,6 +218,44 @@ function registerGuildSnowflakeValidation(app: Hono<AppEnv>): void {
   )
 }
 
+/**
+ * Parses the inactivity period of a prune.
+ * @param value - Days as sent by the client; defaults to 7
+ * @returns The days, or null if they are out of range
+ */
+function parsePruneDays(value: unknown): number | null {
+  const days = value == null ? 7 : Number(value)
+  return Number.isSafeInteger(days) && days >= 1 && days <= 30 ? days : null
+}
+
+/**
+ * Applies the voice state fields a client may change.
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param userId - User whose voice state changes
+ * @param payload - Request body
+ */
+function changeVoiceState(
+  db: Database,
+  guildId: string,
+  userId: string,
+  payload: JsonObject
+): void {
+  updateVoiceState(db, guildId, userId, {
+    ...(typeof payload.channel_id === 'string' && {
+      channel_id: payload.channel_id,
+    }),
+    ...(typeof payload.suppress === 'boolean' && {
+      suppress: payload.suppress,
+    }),
+    ...(payload.request_to_speak_timestamp !== undefined && {
+      request_to_speak_timestamp: normalizeRequestToSpeak(
+        payload.request_to_speak_timestamp
+      ),
+    }),
+  })
+}
+
 function requireGuildAccess(
   c: Context<AppEnv>,
   db: Database,
@@ -239,12 +296,6 @@ function ensureAuxiliaryTables(db: Database): void {
       guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
       name TEXT,
       deleted INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE IF NOT EXISTS guild_prune_runs (
-      id TEXT PRIMARY KEY,
-      guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
-      days INTEGER NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `)
 }
@@ -309,18 +360,33 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
   app.get('/guilds/:guildId/audit-logs', (c) => {
     const { guildId } = c.req.param()
     const access = requireGuildAccess(c, db, guildId)
-    return access instanceof Response
-      ? access
-      : c.json({
-          audit_log_entries: [],
-          users: [],
-          integrations: [],
-          webhooks: [],
-          guild_scheduled_events: listGuildScheduledEvents(db, guildId),
-          threads: [],
-          application_commands: [],
-          auto_moderation_rules: listAutoModerationRules(db, guildId),
-        })
+    if (access instanceof Response) return access
+    const limit = Number(c.req.query('limit') ?? 50)
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      return c.json(
+        validationError({
+          limit: {
+            _errors: [
+              {
+                code: 'NUMBER_TYPE_RANGE',
+                message: 'int value should be between 1 and 100.',
+              },
+            ],
+          },
+        }).body,
+        400
+      )
+    }
+    const actionType = c.req.query('action_type')
+    return c.json(
+      getAuditLog(db, guildId, {
+        userId: c.req.query('user_id'),
+        actionType: actionType === undefined ? undefined : Number(actionType),
+        before: c.req.query('before'),
+        after: c.req.query('after'),
+        limit,
+      })
+    )
   })
 
   app.get('/guilds/:guildId/auto-moderation/rules', (c) => {
@@ -335,10 +401,14 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
     const access = requireGuildAccess(c, db, guildId)
     if (access instanceof Response) return access
     const payload = await parseJsonBody(c)
-    return typeof payload.name === 'string' &&
-      Array.isArray(payload.actions) &&
-      typeof payload.trigger_type === 'number'
-      ? c.json(
+    const errors = validateAutoModerationRule(
+      payload,
+      null,
+      listAutoModerationRules(db, guildId)
+    )
+    return Object.keys(errors).length > 0
+      ? c.json(validationError(errors).body, 400)
+      : c.json(
           createAutoModerationRule(
             db,
             guildId,
@@ -346,7 +416,6 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
             payload
           )
         )
-      : invalid(c, 'name')
   })
   app.get('/guilds/:guildId/auto-moderation/rules/:ruleId', (c) => {
     const { guildId, ruleId } = c.req.param()
@@ -361,15 +430,13 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
     const { guildId, ruleId } = c.req.param()
     const access = requireGuildAccess(c, db, guildId)
     if (access instanceof Response) return access
-    const rule = updateAutoModerationRule(
-      db,
-      guildId,
-      ruleId,
-      await parseJsonBody(c)
-    )
-    return rule
-      ? c.json(rule)
-      : unknown(c, 10_023, 'Unknown Auto Moderation Rule')
+    const current = getAutoModerationRule(db, guildId, ruleId)
+    if (!current) return unknown(c, 10_023, 'Unknown Auto Moderation Rule')
+    const payload = await parseJsonBody(c)
+    const errors = validateAutoModerationRule(payload, current, [])
+    return Object.keys(errors).length > 0
+      ? c.json(validationError(errors).body, 400)
+      : c.json(updateAutoModerationRule(db, guildId, ruleId, payload))
   })
   app.delete('/guilds/:guildId/auto-moderation/rules/:ruleId', (c) => {
     const { guildId, ruleId } = c.req.param()
@@ -385,30 +452,36 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
     const access = requireGuildAccess(c, db, guildId)
     if (access instanceof Response) return access
     const payload = await parseJsonBody(c)
-    if (!Array.isArray(payload.user_ids) || payload.user_ids.length === 0) {
+    if (
+      !Array.isArray(payload.user_ids) ||
+      payload.user_ids.length === 0 ||
+      payload.user_ids.length > MAX_BULK_BANS
+    ) {
       return invalid(c, 'user_ids')
     }
-    const banned: string[] = []
-    const failed: string[] = []
-    runInTransaction(db, () => {
-      for (const value of payload.user_ids as unknown[]) {
-        if (
-          typeof value !== 'string' ||
-          !db.prepare('SELECT 1 FROM users WHERE id = ?').get(value)
-        ) {
-          if (typeof value === 'string') failed.push(value)
-          continue
-        }
-        db.prepare(
-          'INSERT OR REPLACE INTO guild_bans (guild_id, user_id) VALUES (?, ?)'
-        ).run(guildId, value)
-        db.prepare(
-          'DELETE FROM guild_members WHERE guild_id = ? AND user_id = ?'
-        ).run(guildId, value)
-        banned.push(value)
-      }
-    })
-    return c.json({ banned_users: banned, failed_users: failed })
+    const reason = parseAuditLogReason(c.req.header('X-Audit-Log-Reason'))
+    const seconds = Number(payload.delete_message_seconds ?? 0)
+    if (!Number.isSafeInteger(seconds) || seconds < 0 || seconds > 604_800) {
+      return invalid(c, 'delete_message_seconds')
+    }
+    const userIds = [...new Set(payload.user_ids.map(String))]
+    const { owner_id: ownerId } = db
+      .prepare('SELECT owner_id FROM guilds WHERE id = ?')
+      .get(guildId) as { owner_id: string }
+    // Unknown users, the owner and already banned users cannot be banned.
+    const banned = userIds.filter(
+      (userId) =>
+        userId !== ownerId &&
+        db.prepare('SELECT 1 FROM users WHERE id = ?').get(userId) !==
+          undefined &&
+        createGuildBan(db, guildId, userId, reason, seconds)
+    )
+    return banned.length === 0
+      ? c.json({ message: 'Failed to ban users', code: 500_000 }, 400)
+      : c.json({
+          banned_users: banned,
+          failed_users: userIds.filter((userId) => !banned.includes(userId)),
+        })
   })
 
   app.patch('/guilds/:guildId/channels', async (c) => {
@@ -417,24 +490,14 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
     if (access instanceof Response) return access
     const payload: unknown = await c.req.json().catch(() => null)
     if (!Array.isArray(payload)) return invalid(c, 'body')
-    runInTransaction(db, () => {
-      for (const item of payload) {
-        if (typeof item !== 'object' || item === null || !('id' in item)) {
-          continue
-        }
-        const value = item as JsonObject
-        db.prepare(
-          `UPDATE channels SET position = COALESCE(?, position),
-               parent_id = COALESCE(?, parent_id)
-             WHERE guild_id = ? AND id = ?`
-        ).run(
-          value.position ?? null,
-          value.parent_id ?? null,
-          guildId,
-          value.id
-        )
-      }
-    })
+    updateChannelPositions(
+      db,
+      guildId,
+      payload.filter(
+        (item): item is ChannelPositionParams =>
+          typeof (item as { id?: unknown } | null)?.id === 'string'
+      )
+    )
     return c.body(null, 204)
   })
 
@@ -501,25 +564,24 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
     const payload = await parseJsonBody(c)
     if (typeof payload.access_token !== 'string')
       return invalid(c, 'access_token')
-    if (getGuildMember(db, guildId, userId)) {
-      updateGuildMember(db, guildId, userId, {
-        nick: typeof payload.nick === 'string' ? payload.nick : null,
-      })
-      return c.body(null, 204)
-    }
+    // The user is in the guild already.
+    if (getGuildMember(db, guildId, userId)) return c.body(null, 204)
     db.prepare(
       `INSERT OR IGNORE INTO users (id, username, discriminator, bot)
        VALUES (?, 'AddedMember', '0', 0)`
     ).run(userId)
-    db.prepare(
-      `INSERT INTO guild_members (guild_id, user_id, nick)
-       VALUES (?, ?, ?)`
-    ).run(
-      guildId,
-      userId,
-      typeof payload.nick === 'string' ? payload.nick : null
-    )
-    return c.json(getGuildMember(db, guildId, userId), 201)
+    const member = addGuildMember(db, guildId, userId, {
+      nick: typeof payload.nick === 'string' ? payload.nick : null,
+      roles: Array.isArray(payload.roles)
+        ? payload.roles.filter(
+            (role): role is string =>
+              typeof role === 'string' && getRole(db, guildId, role) !== null
+          )
+        : [],
+      mute: payload.mute === true,
+      deaf: payload.deaf === true,
+    })
+    return c.json(member, 201)
   })
 
   app.get('/guilds/:guildId/messages/search', (c) => {
@@ -608,28 +670,32 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
   })
 
   app.get('/guilds/:guildId/prune', (c) => {
-    const access = requireGuildAccess(c, db, c.req.param('guildId'))
-    return access instanceof Response ? access : c.json({ pruned: 0 })
+    const { guildId } = c.req.param()
+    const access = requireGuildAccess(c, db, guildId)
+    if (access instanceof Response) return access
+    const days = parsePruneDays(c.req.query('days'))
+    if (days === null) return invalid(c, 'days')
+    const includeRoles = (c.req.query('include_roles') ?? '').split(',')
+    return c.json({
+      pruned: findPrunableMembers(db, guildId, { days, includeRoles }).length,
+    })
   })
   app.post('/guilds/:guildId/prune', async (c) => {
     const { guildId } = c.req.param()
     const access = requireGuildAccess(c, db, guildId)
     if (access instanceof Response) return access
     const payload = await parseJsonBody(c)
-    if (
-      payload.days !== undefined &&
-      (typeof payload.days !== 'number' || payload.days < 1)
-    ) {
-      return invalid(c, 'days')
-    }
-    db.prepare(
-      'INSERT INTO guild_prune_runs (id, guild_id, days) VALUES (?, ?, ?)'
-    ).run(
-      generateSnowflake(),
-      guildId,
-      typeof payload.days === 'number' ? payload.days : 7
-    )
-    return c.json({ pruned: 0 })
+    const days = parsePruneDays(payload.days)
+    if (days === null) return invalid(c, 'days')
+    const pruned = pruneGuildMembers(db, guildId, {
+      days,
+      includeRoles: Array.isArray(payload.include_roles)
+        ? payload.include_roles.map(String)
+        : [],
+    })
+    return c.json({
+      pruned: payload.compute_prune_count === false ? null : pruned,
+    })
   })
   app.get('/guilds/:guildId/regions', (c) => {
     const access = requireGuildAccess(c, db, c.req.param('guildId'))
@@ -687,19 +753,15 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
     if (access instanceof Response) return access
     const payload: unknown = await c.req.json().catch(() => null)
     if (!Array.isArray(payload)) return invalid(c, 'body')
-    for (const item of payload) {
-      if (!(
-        typeof item === 'object' &&
-        item !== null &&
-        'id' in item &&
-        'position' in item
-      )) {
-        continue
-      }
-
-      const value = item as { id: string; position: number }
-      updateRole(db, guildId, value.id, { position: value.position })
-    }
+    updateRolePositions(
+      db,
+      guildId,
+      payload.filter(
+        (item): item is { id: string; position: number } =>
+          typeof (item as JsonObject | null)?.id === 'string' &&
+          typeof (item as JsonObject).position === 'number'
+      )
+    )
     return c.json(getGuildRoles(db, guildId))
   })
   app.get('/guilds/:guildId/roles/member-counts', (c) => {
@@ -1014,21 +1076,8 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
     const { guildId } = c.req.param()
     const access = requireGuildAccess(c, db, guildId)
     if (access instanceof Response) return access
-    const rows = db
-      .prepare(
-        'SELECT * FROM channels WHERE guild_id = ? AND type IN (10, 11, 12) AND archived = 0 ORDER BY id'
-      )
-      .all(guildId) as ThreadRow[]
-    const memberRows = db
-      .prepare(
-        `SELECT tm.thread_id, tm.user_id, tm.join_timestamp, tm.flags
-       FROM thread_members tm JOIN channels c ON c.id = tm.thread_id
-       WHERE c.guild_id = ? AND c.archived = 0 ORDER BY tm.thread_id, tm.user_id`
-      )
-      .all(guildId) as ThreadMemberRow[]
     return c.json({
-      threads: rows.map((row) => toThreadObject(db, row)),
-      members: memberRows.map((row) => toThreadMemberObject(row)),
+      ...getActiveThreadsForUser(db, guildId, c.get('bot')?.user_id ?? ''),
       has_more: false,
     })
   })
@@ -1056,7 +1105,7 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
     const { guildId } = c.req.param()
     const access = requireGuildAccess(c, db, guildId)
     if (access instanceof Response) return access
-    setGuildVoiceState(
+    changeVoiceState(
       db,
       guildId,
       c.get('bot')?.user_id ?? '',
@@ -1079,7 +1128,7 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
     if (access instanceof Response) return access
     if (!getGuildMember(db, guildId, userId))
       return unknown(c, DiscordErrorCode.UNKNOWN_MEMBER, 'Unknown Member')
-    setGuildVoiceState(db, guildId, userId, await parseJsonBody(c))
+    changeVoiceState(db, guildId, userId, await parseJsonBody(c))
     return c.body(null, 204)
   })
 

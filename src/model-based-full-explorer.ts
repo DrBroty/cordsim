@@ -559,8 +559,31 @@ async function runGatewayEventCatalog(
     const botMemberPath = `${API_PREFIX}/guilds/${guildId}/members/@me`
     await call('PATCH', botMemberPath, { nick: 'Coverage Bot' })
     await expectDispatch('GUILD_MEMBER_UPDATE', { guild_id: guildId })
-    const removeBotMemberPath = `${API_PREFIX}/guilds/${guildId}/members/${botId}`
-    await call('DELETE', removeBotMemberPath, undefined, 204)
+    const memberId = '444444444444444444'
+    const createUser = await request(server.baseUrl, '/_test/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: memberId, username: 'Coverage Member' }),
+    })
+    observe(observation, 'POST', '/_test/users', createUser)
+    assert(
+      createUser.status === 201,
+      `User fixture returned ${createUser.status}`
+    )
+    const joinPath = `/_test/guilds/${guildId}/members`
+    const joinResponse = await request(server.baseUrl, joinPath, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: memberId }),
+    })
+    observe(observation, 'POST', joinPath, joinResponse)
+    assert(
+      joinResponse.status === 201,
+      `Member fixture returned ${joinResponse.status}`
+    )
+    await expectDispatch('GUILD_MEMBER_ADD', { guild_id: guildId })
+    const removeMemberPath = `${API_PREFIX}/guilds/${guildId}/members/${memberId}`
+    await call('DELETE', removeMemberPath, undefined, 204)
     await expectDispatch('GUILD_MEMBER_REMOVE', { guild_id: guildId })
 
     const commandPath = `${API_PREFIX}/applications/${botId}/commands`

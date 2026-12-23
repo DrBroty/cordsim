@@ -1,9 +1,8 @@
 /**
  * Channel voice status API routing
  *
- * Implements PUT /channels/:channelId/voice-status. Gateway dispatch
- * (VOICE_CHANNEL_STATUS_UPDATE) is out of scope; this persists the status
- * via REST only (see spec Issue #136).
+ * Implements PUT /channels/:channelId/voice-status. The new
+ * status is announced as VOICE_CHANNEL_STATUS_UPDATE.
  */
 
 import { Hono } from 'hono'

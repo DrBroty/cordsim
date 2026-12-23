@@ -1,33 +1,110 @@
 /* eslint-disable @typescript-eslint/no-use-before-define -- Transactional mutators delegate to grouped resource lookup functions. */
+import { AuditLogEvent } from 'discord-api-types/v10'
 import type { Database } from '../db'
 import { runInTransaction } from '../db'
+import { emitDispatch } from '../gateway/bus'
+import type { GatewayEventName } from '../gateway/events'
 import { generateSnowflake } from '../snowflake'
+import { diffChanges, recordAuditLog } from './audit-log'
 
 type JsonObject = Record<string, unknown>
 
-interface AutoModerationRow {
-  id: string
-  guild_id: string
-  creator_id: string
-  name: string
-  event_type: number
-  trigger_type: number
-  trigger_metadata: string
-  actions: string
-  enabled: number
-  exempt_roles: string
-  exempt_channels: string
+/** How a kind of guild resource announces its changes */
+interface ResourceAnnouncement {
+  /** Events for a created, updated and deleted resource */
+  events: readonly [GatewayEventName, GatewayEventName, GatewayEventName]
+  /** Audit log actions for a created, updated and deleted resource */
+  actions: readonly [AuditLogEvent, AuditLogEvent, AuditLogEvent]
+  /** Property holding the resource's ID */
+  idKey: string
+  /** Properties reported in the audit log */
+  auditedKeys: readonly string[]
 }
 
-export interface AutoModerationRulePayload {
-  name?: string
-  event_type?: number
-  trigger_type?: number
-  trigger_metadata?: JsonObject
-  actions?: unknown[]
-  enabled?: boolean
-  exempt_roles?: string[]
-  exempt_channels?: string[]
+const SCHEDULED_EVENT: ResourceAnnouncement = {
+  events: [
+    'GUILD_SCHEDULED_EVENT_CREATE',
+    'GUILD_SCHEDULED_EVENT_UPDATE',
+    'GUILD_SCHEDULED_EVENT_DELETE',
+  ],
+  actions: [
+    AuditLogEvent.GuildScheduledEventCreate,
+    AuditLogEvent.GuildScheduledEventUpdate,
+    AuditLogEvent.GuildScheduledEventDelete,
+  ],
+  idKey: 'id',
+  auditedKeys: [
+    'name',
+    'description',
+    'channel_id',
+    'privacy_level',
+    'status',
+    'entity_type',
+  ],
+}
+
+const SOUNDBOARD_SOUND: ResourceAnnouncement = {
+  events: [
+    'GUILD_SOUNDBOARD_SOUND_CREATE',
+    'GUILD_SOUNDBOARD_SOUND_UPDATE',
+    'GUILD_SOUNDBOARD_SOUND_DELETE',
+  ],
+  actions: [
+    AuditLogEvent.SoundboardSoundCreate,
+    AuditLogEvent.SoundboardSoundUpdate,
+    AuditLogEvent.SoundboardSoundDelete,
+  ],
+  idKey: 'sound_id',
+  auditedKeys: ['name', 'volume', 'emoji_id', 'emoji_name'],
+}
+
+const STICKER: ResourceAnnouncement = {
+  // Sticker events carry the guild's complete sticker list.
+  events: [
+    'GUILD_STICKERS_UPDATE',
+    'GUILD_STICKERS_UPDATE',
+    'GUILD_STICKERS_UPDATE',
+  ],
+  actions: [
+    AuditLogEvent.StickerCreate,
+    AuditLogEvent.StickerUpdate,
+    AuditLogEvent.StickerDelete,
+  ],
+  idKey: 'id',
+  auditedKeys: ['name', 'description', 'tags', 'type', 'format_type'],
+}
+
+/**
+ * Announces a created, updated or deleted guild resource and logs it.
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param kind - Kind of resource
+ * @param before - Resource before the change, or null when it was created
+ * @param after - Resource after the change, or null when it was deleted
+ * @param data - Event data, if it is not the resource itself
+ */
+function announceResource(
+  db: Database,
+  guildId: string,
+  kind: ResourceAnnouncement,
+  before: JsonObject | null,
+  after: JsonObject | null,
+  data?: JsonObject
+): void {
+  const resource = after ?? before
+  if (!resource) return
+  const index = before ? (after ? 1 : 2) : 0
+  emitDispatch({
+    event: kind.events[index],
+    guildId,
+    data: data ?? resource,
+  })
+  recordAuditLog(db, {
+    guildId,
+    actionType: kind.actions[index],
+    targetId: resource[kind.idKey] as string,
+    changes: diffChanges(kind.auditedKeys, before, after),
+  })
 }
 
 function parseJson<T>(value: string | null, fallback: T): T {
@@ -37,147 +114,6 @@ function parseJson<T>(value: string | null, fallback: T): T {
   } catch {
     return fallback
   }
-}
-
-function toAutoModerationRule(row: AutoModerationRow): JsonObject {
-  return {
-    id: row.id,
-    guild_id: row.guild_id,
-    creator_id: row.creator_id,
-    name: row.name,
-    event_type: row.event_type,
-    trigger_type: row.trigger_type,
-    trigger_metadata: parseJson(row.trigger_metadata, {
-      allow_list: [],
-      presets: [],
-    }),
-    actions: parseJson(row.actions, []),
-    enabled: row.enabled === 1,
-    exempt_roles: parseJson(row.exempt_roles, []),
-    exempt_channels: parseJson(row.exempt_channels, []),
-  }
-}
-
-/** Creates an auto-moderation rule in a transaction. */
-export function createAutoModerationRule(
-  db: Database,
-  guildId: string,
-  creatorId: string,
-  payload: AutoModerationRulePayload
-): JsonObject & { id: string } {
-  return runInTransaction(db, () => {
-    const id = generateSnowflake()
-    db.prepare(
-      `INSERT INTO auto_moderation_rules
-         (id, guild_id, creator_id, name, event_type, trigger_type,
-          trigger_metadata, actions, enabled, exempt_roles, exempt_channels)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      id,
-      guildId,
-      creatorId,
-      payload.name ?? 'New rule',
-      payload.event_type ?? 1,
-      payload.trigger_type ?? 4,
-      JSON.stringify(
-        payload.trigger_metadata ?? { allow_list: [], presets: [] }
-      ),
-      JSON.stringify(payload.actions ?? []),
-      payload.enabled === false ? 0 : 1,
-      JSON.stringify(payload.exempt_roles ?? []),
-      JSON.stringify(payload.exempt_channels ?? [])
-    )
-    return getAutoModerationRule(db, guildId, id) as JsonObject & { id: string }
-  })
-}
-
-/** Lists a guild's auto-moderation rules. */
-export function listAutoModerationRules(
-  db: Database,
-  guildId: string
-): JsonObject[] {
-  return (
-    db
-      .prepare(
-        'SELECT * FROM auto_moderation_rules WHERE guild_id = ? ORDER BY id'
-      )
-      .all(guildId) as AutoModerationRow[]
-  ).map((row) => toAutoModerationRule(row))
-}
-
-/** Retrieves one auto-moderation rule. */
-export function getAutoModerationRule(
-  db: Database,
-  guildId: string,
-  ruleId: string
-): (JsonObject & { id: string; name: string; enabled: boolean }) | null {
-  const row = db
-    .prepare(
-      'SELECT * FROM auto_moderation_rules WHERE guild_id = ? AND id = ?'
-    )
-    .get(guildId, ruleId) as AutoModerationRow | undefined
-  return row
-    ? (toAutoModerationRule(row) as JsonObject & {
-        id: string
-        name: string
-        enabled: boolean
-      })
-    : null
-}
-
-/** Updates one auto-moderation rule in a transaction. */
-export function updateAutoModerationRule(
-  db: Database,
-  guildId: string,
-  ruleId: string,
-  payload: AutoModerationRulePayload
-): (JsonObject & { id: string; name: string; enabled: boolean }) | null {
-  return runInTransaction(db, () => {
-    const current = getAutoModerationRule(db, guildId, ruleId)
-    if (!current) return null
-    db.prepare(
-      `UPDATE auto_moderation_rules SET
-         name = ?, event_type = ?, trigger_type = ?, trigger_metadata = ?,
-         actions = ?, enabled = ?, exempt_roles = ?, exempt_channels = ?,
-         updated_at = datetime('now')
-       WHERE guild_id = ? AND id = ?`
-    ).run(
-      payload.name ?? current.name,
-      payload.event_type ?? current.event_type,
-      payload.trigger_type ?? current.trigger_type,
-      JSON.stringify(payload.trigger_metadata ?? current.trigger_metadata),
-      JSON.stringify(payload.actions ?? current.actions),
-      payload.enabled === undefined
-        ? current.enabled
-          ? 1
-          : 0
-        : payload.enabled
-          ? 1
-          : 0,
-      JSON.stringify(payload.exempt_roles ?? current.exempt_roles),
-      JSON.stringify(payload.exempt_channels ?? current.exempt_channels),
-      guildId,
-      ruleId
-    )
-    return getAutoModerationRule(db, guildId, ruleId)
-  })
-}
-
-/** Deletes one auto-moderation rule in a transaction. */
-export function deleteAutoModerationRule(
-  db: Database,
-  guildId: string,
-  ruleId: string
-): boolean {
-  return runInTransaction(
-    db,
-    () =>
-      db
-        .prepare(
-          'DELETE FROM auto_moderation_rules WHERE guild_id = ? AND id = ?'
-        )
-        .run(guildId, ruleId).changes > 0
-  )
 }
 
 interface ScheduledEventRow {
@@ -294,9 +230,11 @@ export function createGuildScheduledEvent(
       payload.image ?? null,
       JSON.stringify(payload.recurrence_rule ?? null)
     )
-    return getGuildScheduledEvent(db, guildId, id) as JsonObject & {
+    const event = getGuildScheduledEvent(db, guildId, id) as JsonObject & {
       id: string
     }
+    announceResource(db, guildId, SCHEDULED_EVENT, null, event)
+    return event
   })
 }
 
@@ -381,9 +319,15 @@ export function createGuildSoundboardSound(
       payload.emoji_id ?? null,
       payload.emoji_name ?? null
     )
-    return getGuildSoundboardSound(db, guildId, soundId) as JsonObject & {
+    const sound = getGuildSoundboardSound(
+      db,
+      guildId,
+      soundId
+    ) as JsonObject & {
       sound_id: string
     }
+    announceResource(db, guildId, SOUNDBOARD_SOUND, null, sound)
+    return sound
   })
 }
 
@@ -605,7 +549,9 @@ export function updateGuildScheduledEvent(
           guildId,
           eventId
         )
-        return getGuildScheduledEvent(db, guildId, eventId)
+        const updated = getGuildScheduledEvent(db, guildId, eventId)
+        announceResource(db, guildId, SCHEDULED_EVENT, current, updated)
+        return updated
       })
     : null
 }
@@ -616,13 +562,52 @@ export function deleteGuildScheduledEvent(
   guildId: string,
   eventId: string
 ): boolean {
-  return runInTransaction(
-    db,
-    () =>
-      db
-        .prepare('DELETE FROM scheduled_events WHERE guild_id = ? AND id = ?')
-        .run(guildId, eventId).changes > 0
+  const event = getGuildScheduledEvent(db, guildId, eventId)
+  if (!event) return false
+  db.prepare('DELETE FROM scheduled_events WHERE guild_id = ? AND id = ?').run(
+    guildId,
+    eventId
   )
+  announceResource(db, guildId, SCHEDULED_EVENT, event, null)
+  return true
+}
+
+/**
+ * Subscribes a user to a scheduled event or takes the subscription back.
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param eventId - Scheduled event ID
+ * @param userId - ID of an existing user
+ * @param isInterested - true to subscribe, false to unsubscribe
+ * @returns true if anything changed
+ */
+export function setScheduledEventInterest(
+  db: Database,
+  guildId: string,
+  eventId: string,
+  userId: string,
+  isInterested: boolean
+): boolean {
+  const { changes } = db
+    .prepare(
+      isInterested
+        ? 'INSERT OR IGNORE INTO scheduled_event_users (event_id, user_id) VALUES (?, ?)'
+        : 'DELETE FROM scheduled_event_users WHERE event_id = ? AND user_id = ?'
+    )
+    .run(eventId, userId)
+  if (changes === 0) return false
+  emitDispatch({
+    event: isInterested
+      ? 'GUILD_SCHEDULED_EVENT_USER_ADD'
+      : 'GUILD_SCHEDULED_EVENT_USER_REMOVE',
+    guildId,
+    data: {
+      guild_scheduled_event_id: eventId,
+      user_id: userId,
+      guild_id: guildId,
+    },
+  })
+  return true
 }
 
 export interface EventExceptionPayload {
@@ -819,7 +804,9 @@ export function updateGuildSoundboardSound(
     guildId,
     soundId
   )
-  return getGuildSoundboardSound(db, guildId, soundId)
+  const updated = getGuildSoundboardSound(db, guildId, soundId)
+  announceResource(db, guildId, SOUNDBOARD_SOUND, current, updated)
+  return updated
 }
 
 /** Deletes a guild soundboard sound. */
@@ -828,11 +815,17 @@ export function deleteGuildSoundboardSound(
   guildId: string,
   soundId: string
 ): boolean {
-  return (
-    db
-      .prepare('DELETE FROM soundboard_sounds WHERE guild_id = ? AND id = ?')
-      .run(guildId, soundId).changes > 0
+  const sound = getGuildSoundboardSound(db, guildId, soundId)
+  if (!sound) return false
+  db.prepare('DELETE FROM soundboard_sounds WHERE guild_id = ? AND id = ?').run(
+    guildId,
+    soundId
   )
+  announceResource(db, guildId, SOUNDBOARD_SOUND, sound, null, {
+    sound_id: soundId,
+    guild_id: guildId,
+  })
+  return true
 }
 
 export interface GuildStickerPayload {
@@ -864,6 +857,25 @@ function toSticker(row: {
   }
 }
 
+/**
+ * Announces a changed sticker with the guild's new sticker list.
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param before - Sticker before the change, or null when it was created
+ * @param after - Sticker after the change, or null when it was deleted
+ */
+function announceSticker(
+  db: Database,
+  guildId: string,
+  before: JsonObject | null,
+  after: JsonObject | null
+): void {
+  announceResource(db, guildId, STICKER, before, after, {
+    guild_id: guildId,
+    stickers: listGuildStickers(db, guildId),
+  })
+}
+
 /** Creates a guild sticker. */
 export function createGuildSticker(
   db: Database,
@@ -886,7 +898,11 @@ export function createGuildSticker(
     payload.tags ?? 'sticker',
     payload.asset_path ?? null
   )
-  return getGuildSticker(db, guildId, id) as JsonObject & { id: string }
+  const sticker = getGuildSticker(db, guildId, id) as JsonObject & {
+    id: string
+  }
+  announceSticker(db, guildId, null, sticker)
+  return sticker
 }
 
 /** Gets one guild sticker. */
@@ -931,7 +947,9 @@ export function updateGuildSticker(
     guildId,
     stickerId
   )
-  return getGuildSticker(db, guildId, stickerId)
+  const updated = getGuildSticker(db, guildId, stickerId)
+  announceSticker(db, guildId, current, updated)
+  return updated
 }
 
 /** Deletes a guild sticker. */
@@ -940,11 +958,14 @@ export function deleteGuildSticker(
   guildId: string,
   stickerId: string
 ): boolean {
-  return (
-    db
-      .prepare('DELETE FROM stickers WHERE guild_id = ? AND id = ?')
-      .run(guildId, stickerId).changes > 0
+  const sticker = getGuildSticker(db, guildId, stickerId)
+  if (!sticker) return false
+  db.prepare('DELETE FROM stickers WHERE guild_id = ? AND id = ?').run(
+    guildId,
+    stickerId
   )
+  announceSticker(db, guildId, sticker, null)
+  return true
 }
 
 /** Updates or synchronizes a guild template. */
@@ -992,6 +1013,7 @@ export function setGuildOnboarding(
   guildId: string,
   payload: JsonObject
 ): JsonObject {
+  const before = getGuildOnboarding(db, guildId)
   db.prepare(
     `INSERT INTO guild_onboarding_settings
        (guild_id, prompts, default_channel_ids, enabled, mode, updated_at)
@@ -1007,7 +1029,17 @@ export function setGuildOnboarding(
     payload.enabled ? 1 : 0,
     typeof payload.mode === 'number' ? payload.mode : 0
   )
-  return getGuildOnboarding(db, guildId)
+  const after = getGuildOnboarding(db, guildId)
+  recordAuditLog(db, {
+    guildId,
+    actionType: AuditLogEvent.OnboardingUpdate,
+    changes: diffChanges(
+      ['default_channel_ids', 'enabled', 'mode'],
+      before,
+      after
+    ),
+  })
+  return after
 }
 
 /** Gets guild onboarding settings with deterministic defaults. */
@@ -1029,90 +1061,6 @@ export function getGuildOnboarding(db: Database, guildId: string): JsonObject {
     enabled: row?.enabled === 1,
     mode: row?.mode ?? 0,
   }
-}
-
-/** Updates a guild voice state. */
-export function setGuildVoiceState(
-  db: Database,
-  guildId: string,
-  userId: string,
-  payload: JsonObject
-): void {
-  const existing = getGuildVoiceState(db, guildId, userId)
-  db.prepare(
-    `INSERT INTO guild_voice_states
-       (guild_id, user_id, channel_id, session_id, suppress,
-        request_to_speak_timestamp)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(guild_id, user_id) DO UPDATE SET
-       channel_id = excluded.channel_id, suppress = excluded.suppress,
-       request_to_speak_timestamp = excluded.request_to_speak_timestamp`
-  ).run(
-    guildId,
-    userId,
-    payload.channel_id === undefined
-      ? (existing?.channel_id ?? null)
-      : payload.channel_id,
-    existing?.session_id ?? `session-${userId}`,
-    payload.suppress === undefined
-      ? existing?.suppress
-        ? 1
-        : 0
-      : payload.suppress
-        ? 1
-        : 0,
-    payload.request_to_speak_timestamp === undefined
-      ? (existing?.request_to_speak_timestamp ?? null)
-      : payload.request_to_speak_timestamp
-  )
-}
-
-/** Gets a guild voice state. */
-export function getGuildVoiceState(
-  db: Database,
-  guildId: string,
-  userId: string
-):
-  | (JsonObject & {
-      channel_id: unknown
-      session_id: string
-      suppress: boolean
-    })
-  | null {
-  const row = db
-    .prepare(
-      'SELECT * FROM guild_voice_states WHERE guild_id = ? AND user_id = ?'
-    )
-    .get(guildId, userId) as
-    | {
-        channel_id: string | null
-        session_id: string
-        deaf: number
-        mute: number
-        self_deaf: number
-        self_mute: number
-        self_stream: number | null
-        self_video: number
-        suppress: number
-        request_to_speak_timestamp: string | null
-      }
-    | undefined
-  return row
-    ? {
-        channel_id: row.channel_id,
-        deaf: row.deaf === 1,
-        guild_id: guildId,
-        mute: row.mute === 1,
-        request_to_speak_timestamp: row.request_to_speak_timestamp,
-        suppress: row.suppress === 1,
-        self_stream: row.self_stream === 1,
-        self_deaf: row.self_deaf === 1,
-        self_mute: row.self_mute === 1,
-        self_video: row.self_video === 1,
-        session_id: row.session_id,
-        user_id: userId,
-      }
-    : null
 }
 
 /** Gets or updates welcome-screen settings. */

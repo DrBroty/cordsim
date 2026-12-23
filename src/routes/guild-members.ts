@@ -7,6 +7,7 @@
 import { Hono } from 'hono'
 import type { Database } from '../db'
 import { DiscordErrorCode, discordError, validationError } from '../errors'
+import { moderateMemberProfile } from '../services/auto-moderation-engine'
 import { getGuild } from '../services/guilds'
 import { getRole } from '../services/guild-roles'
 import {
@@ -81,7 +82,10 @@ export function createGuildMemberRoutes(db: Database): Hono<AppEnv> {
       return c.json(validationError(errors).body, 400)
     }
 
-    const updated = updateGuildMember(db, guildId, bot.user_id, payload)
+    const updated = updateGuildMember(db, guildId, bot.user_id, {
+      nick: payload.nick,
+    })
+    if (payload.nick) moderateMemberProfile(db, guildId, bot.user_id)
     const result = requireEntity(
       c,
       updated,
@@ -131,7 +135,7 @@ export function createGuildMemberRoutes(db: Database): Hono<AppEnv> {
       return c.json(validationError(errors).body, 400)
     }
 
-    if (payload.roles !== undefined) {
+    if (payload.roles) {
       for (const roleId of payload.roles) {
         if (!getRole(db, guildId, roleId)) {
           const err = discordError(

@@ -5,11 +5,31 @@
  * additional thread-specific columns, plus a `thread_members` join table.
  */
 
+import { AuditLogEvent } from 'discord-api-types/v10'
 import type { Database } from '../db'
+import { emitDispatch } from '../gateway/bus'
 import { generateSnowflake } from '../snowflake'
 import { toDiscordTimestamp } from '../timestamp'
 import { THREAD_AUTO_ARCHIVE_DURATIONS } from '../validators/thread'
+import { diffChanges, recordAuditLog } from './audit-log'
+import { canViewChannel } from './guild-access'
 import { getGuildMember, type GuildMemberObject } from './guild-members'
+
+const PRIVATE_THREAD = 12
+
+/** Discord stops counting the members of a thread at this number */
+const MAX_COUNTED_MEMBERS = 50
+
+/** Thread properties whose changes appear in the audit log */
+const AUDITED_THREAD_KEYS = [
+  'name',
+  'type',
+  'archived',
+  'locked',
+  'auto_archive_duration',
+  'rate_limit_per_user',
+  'invitable',
+]
 
 /** Default thread type when the request omits `type` (Public Thread). */
 const DEFAULT_THREAD_TYPE = 11
@@ -127,7 +147,7 @@ export function toThreadObject(db: Database, row: ThreadRow): ThreadObject {
     rate_limit_per_user: row.rate_limit_per_user,
     last_message_id: row.last_message_id,
     message_count: messageCount,
-    member_count: memberCount,
+    member_count: Math.min(memberCount, MAX_COUNTED_MEMBERS),
     total_message_sent: messageCount,
     thread_metadata: {
       archived: row.archived === 1,
@@ -199,38 +219,6 @@ export function getThread(db: Database, threadId: string): ThreadObject | null {
 }
 
 /**
- * Adds a user to a thread's member list (idempotent).
- * @param db - Database
- * @param threadId - Thread ID
- * @param userId - User ID
- */
-export function addThreadMember(
-  db: Database,
-  threadId: string,
-  userId: string
-): void {
-  db.prepare(
-    'INSERT OR IGNORE INTO thread_members (thread_id, user_id) VALUES (?, ?)'
-  ).run(threadId, userId)
-}
-
-/**
- * Removes a user from a thread's member list.
- * @param db - Database
- * @param threadId - Thread ID
- * @param userId - User ID
- */
-export function removeThreadMember(
-  db: Database,
-  threadId: string,
-  userId: string
-): void {
-  db.prepare(
-    'DELETE FROM thread_members WHERE thread_id = ? AND user_id = ?'
-  ).run(threadId, userId)
-}
-
-/**
  * Retrieves a single thread member.
  * @param db - Database
  * @param threadId - Thread ID
@@ -257,6 +245,87 @@ export function getThreadMember(
       ? (getGuildMember(db, guildId, userId) ?? undefined)
       : undefined
   return toThreadMemberObject(row, member)
+}
+
+/**
+ * Announces that users joined or left a thread.
+ * @param db - Database
+ * @param threadId - Thread ID
+ * @param change - IDs of the users who were added or removed
+ */
+function emitThreadMembersUpdate(
+  db: Database,
+  threadId: string,
+  change: { added?: string; removed?: string }
+): void {
+  const thread = getThread(db, threadId)
+  if (!thread?.guild_id) return
+  const added = change.added
+    ? getThreadMember(db, threadId, change.added, thread.guild_id, true)
+    : null
+  emitDispatch({
+    event: 'THREAD_MEMBERS_UPDATE',
+    guildId: thread.guild_id,
+    channelId: threadId,
+    data: {
+      id: threadId,
+      guild_id: thread.guild_id,
+      member_count: thread.member_count,
+      ...(added && { added_members: [{ ...added, presence: null }] }),
+      ...(change.removed && { removed_member_ids: [change.removed] }),
+    },
+  })
+}
+
+/**
+ * Adds a user to a thread's member list (idempotent). A bot added to a
+ * private thread learns about the thread itself with THREAD_CREATE.
+ * @param db - Database
+ * @param threadId - Thread ID
+ * @param userId - User ID
+ */
+export function addThreadMember(
+  db: Database,
+  threadId: string,
+  userId: string
+): void {
+  const result = db
+    .prepare(
+      'INSERT OR IGNORE INTO thread_members (thread_id, user_id) VALUES (?, ?)'
+    )
+    .run(threadId, userId)
+  if (result.changes === 0) return
+  const thread = getThread(db, threadId)
+  const member = getThreadMember(db, threadId, userId)
+  if (!member || !thread?.guild_id) return
+  if (thread.type === PRIVATE_THREAD) {
+    emitDispatch({
+      event: 'THREAD_CREATE',
+      guildId: thread.guild_id,
+      channelId: threadId,
+      recipients: [userId],
+      data: { ...thread, member },
+    })
+  }
+  emitThreadMembersUpdate(db, threadId, { added: userId })
+}
+
+/**
+ * Removes a user from a thread's member list.
+ * @param db - Database
+ * @param threadId - Thread ID
+ * @param userId - User ID
+ */
+export function removeThreadMember(
+  db: Database,
+  threadId: string,
+  userId: string
+): void {
+  const result = db
+    .prepare('DELETE FROM thread_members WHERE thread_id = ? AND user_id = ?')
+    .run(threadId, userId)
+  if (result.changes === 0) return
+  emitThreadMembersUpdate(db, threadId, { removed: userId })
 }
 
 /**
@@ -313,6 +382,15 @@ export function getThreadMembers(
 }
 
 /**
+ * Flattens a thread to the properties the audit log compares.
+ * @param thread - Thread object
+ * @returns The thread and its metadata as one object
+ */
+function toAuditedThread(thread: ThreadObject): object {
+  return { ...thread, ...thread.thread_metadata }
+}
+
+/**
  * Creates a thread as a channel row and adds the owner as the first member.
  * @param db - Database
  * @param params - Thread creation parameters
@@ -350,14 +428,183 @@ export function createThread(
       params.invitable === false ? 0 : 1
     )
 
-    addThreadMember(db, threadId, params.ownerId)
+    db.prepare(
+      'INSERT OR IGNORE INTO thread_members (thread_id, user_id) VALUES (?, ?)'
+    ).run(threadId, params.ownerId)
   })
   insertThread()
 
   const row = db
     .prepare('SELECT * FROM channels WHERE id = ?')
     .get(threadId) as ThreadRow
-  return toThreadObject(db, row)
+  const thread = toThreadObject(db, row)
+  if (thread.guild_id === null) return thread
+
+  emitDispatch({
+    event: 'THREAD_CREATE',
+    guildId: thread.guild_id,
+    channelId: threadId,
+    data: { ...thread, newly_created: true },
+  })
+  emitThreadMembersUpdate(db, threadId, { added: params.ownerId })
+  recordAuditLog(db, {
+    guildId: thread.guild_id,
+    actionType: AuditLogEvent.ThreadCreate,
+    targetId: threadId,
+    changes: diffChanges(AUDITED_THREAD_KEYS, null, toAuditedThread(thread)),
+  })
+  return thread
+}
+
+/** Thread properties that can be changed with `PATCH /channels/{channel.id}` */
+export interface ThreadUpdateParams {
+  name?: string
+  archived?: boolean
+  auto_archive_duration?: number
+  locked?: boolean
+  invitable?: boolean
+  rate_limit_per_user?: number | null
+}
+
+/**
+ * Updates a thread.
+ * @param db - Database
+ * @param threadId - Thread ID
+ * @param params - Properties to change
+ * @returns The updated thread, or null if it is not a thread
+ */
+export function updateThread(
+  db: Database,
+  threadId: string,
+  params: ThreadUpdateParams
+): ThreadObject | null {
+  const before = getThread(db, threadId)
+  if (!before) return null
+  const metadata = before.thread_metadata
+  const archived = params.archived ?? metadata.archived
+  db.prepare(
+    `UPDATE channels SET name = ?, archived = ?, auto_archive_duration = ?,
+       locked = ?, invitable = ?, rate_limit_per_user = ?,
+       archive_timestamp = CASE WHEN ? THEN ? ELSE archive_timestamp END
+     WHERE id = ?`
+  ).run(
+    params.name ?? before.name,
+    archived ? 1 : 0,
+    params.auto_archive_duration === undefined
+      ? metadata.auto_archive_duration
+      : normalizeAutoArchiveDuration(params.auto_archive_duration),
+    (params.locked ?? metadata.locked) ? 1 : 0,
+    (params.invitable ?? metadata.invitable) ? 1 : 0,
+    params.rate_limit_per_user === undefined
+      ? before.rate_limit_per_user
+      : (params.rate_limit_per_user ?? 0),
+    archived === metadata.archived ? 0 : 1,
+    new Date().toISOString(),
+    threadId
+  )
+  const thread = getThread(db, threadId)
+  if (!thread?.guild_id) return thread
+
+  emitDispatch({
+    event: 'THREAD_UPDATE',
+    guildId: thread.guild_id,
+    channelId: threadId,
+    data: { ...thread },
+  })
+  const changes = diffChanges(
+    AUDITED_THREAD_KEYS,
+    toAuditedThread(before),
+    toAuditedThread(thread)
+  )
+  if (changes.length > 0) {
+    recordAuditLog(db, {
+      guildId: thread.guild_id,
+      actionType: AuditLogEvent.ThreadUpdate,
+      targetId: threadId,
+      changes,
+    })
+  }
+  return thread
+}
+
+/**
+ * Deletes a thread.
+ * @param db - Database
+ * @param threadId - Thread ID
+ * @returns The deleted thread, or null if it is not a thread
+ */
+export function deleteThread(
+  db: Database,
+  threadId: string
+): ThreadObject | null {
+  const thread = getThread(db, threadId)
+  if (!thread) return null
+  if (thread.guild_id !== null) {
+    // Announced first: whether a private thread is visible depends on its
+    // member list, which is deleted along with it.
+    emitDispatch({
+      event: 'THREAD_DELETE',
+      guildId: thread.guild_id,
+      channelId: threadId,
+      data: {
+        id: thread.id,
+        guild_id: thread.guild_id,
+        parent_id: thread.parent_id,
+        type: thread.type,
+      },
+    })
+    recordAuditLog(db, {
+      guildId: thread.guild_id,
+      actionType: AuditLogEvent.ThreadDelete,
+      targetId: threadId,
+      changes: diffChanges(AUDITED_THREAD_KEYS, toAuditedThread(thread), null),
+    })
+  }
+  db.prepare('DELETE FROM channels WHERE id = ?').run(threadId)
+  return thread
+}
+
+/** Active threads of a guild with the memberships of a user in them */
+export interface ActiveThreads {
+  threads: ThreadObject[]
+  members: ThreadMemberObject[]
+}
+
+/**
+ * Lists the active threads of a guild a user can view.
+ * @param db - Database
+ * @param guildId - Guild ID
+ * @param userId - User ID
+ * @param channelIds - Limits the list to the threads of these channels
+ * @returns The threads and the user's own thread memberships
+ */
+export function getActiveThreadsForUser(
+  db: Database,
+  guildId: string,
+  userId: string,
+  channelIds?: readonly string[]
+): ActiveThreads {
+  const rows = db
+    .prepare(
+      `SELECT * FROM channels
+       WHERE guild_id = ? AND archived = 0 AND type IN (10, 11, 12)
+       ORDER BY id DESC`
+    )
+    .all(guildId) as ThreadRow[]
+  const threads = rows
+    .filter(
+      ({ parent_id: parentId }) =>
+        channelIds === undefined ||
+        (parentId !== null && channelIds.includes(parentId))
+    )
+    .filter(({ id }) => canViewChannel(db, guildId, userId, id))
+    .map((row) => toThreadObject(db, row))
+  return {
+    threads,
+    members: threads
+      .map(({ id }) => getThreadMember(db, id, userId))
+      .filter((member): member is ThreadMemberObject => member !== null),
+  }
 }
 
 /** Options for listing archived threads. */

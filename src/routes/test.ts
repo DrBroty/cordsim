@@ -6,6 +6,7 @@
 
 import { Hono } from 'hono'
 import type { Database } from '../db'
+import { DiscordErrorCode, discordError } from '../errors'
 import {
   setupTestEnvironment,
   deleteTestSetup,
@@ -17,7 +18,7 @@ import {
 } from '../services/test-control'
 import type { TestInteractionRequest } from '../services/test-control'
 import { getChannelWebhooks } from '../services/webhooks'
-import { injectPollVote } from '../services/polls'
+import { injectPollVote, removePollVote } from '../services/polls'
 import {
   deleteInteractionEndpoint,
   getInteractionEndpoint,
@@ -32,11 +33,15 @@ import {
 } from '../services/interaction-delivery'
 import { isEd25519SeedHex } from '../lib/ed25519'
 import {
+  simulateEventInterest,
   simulateMemberJoin,
   simulateMemberLeave,
   simulateReactionAdd,
   simulateReactionRemove,
+  simulateVoiceLeave,
+  simulateVoiceState,
   type TestMemberJoinRequest,
+  type TestVoiceStateRequest,
 } from '../services/test-simulation'
 
 /**
@@ -179,8 +184,18 @@ export function createTestRoutes(
       baseUrl
     )
 
-    return result === 'UNKNOWN_CHANNEL' || result === 'UNKNOWN_USER'
-      ? c.json({ message: '404: Not Found', code: 0 }, 404)
+    if (result === 'UNKNOWN_CHANNEL' || result === 'UNKNOWN_USER') {
+      return c.json({ message: '404: Not Found', code: 0 }, 404)
+    }
+    return result === 'BLOCKED'
+      ? c.json(
+          discordError(
+            DiscordErrorCode.BLOCKED_BY_AUTO_MODERATION,
+            'Message was blocked by automatic moderation',
+            400
+          ).body,
+          400
+        )
       : c.json(result, 201)
   })
 
@@ -327,6 +342,55 @@ export function createTestRoutes(
       ? c.json({ message: '404: Not Found', code: 0 }, 404)
       : c.body(null, 204)
   })
+
+  // DELETE /_test/polls/:messageId/votes/:answerId/:userId — A user takes a
+  // poll vote back (MESSAGE_POLL_VOTE_REMOVE)
+  app.delete('/_test/polls/:messageId/votes/:answerId/:userId', (c) => {
+    const { messageId, answerId, userId } = c.req.param()
+    return removePollVote(db, messageId, Number(answerId), userId)
+      ? c.body(null, 204)
+      : c.json({ message: '404: Not Found', code: 0 }, 404)
+  })
+
+  // PUT /_test/guilds/:guildId/voice-states/:userId — A member joins or moves
+  // to a voice channel or changes their own voice settings
+  // (VOICE_STATE_UPDATE)
+  const voiceStatePath = '/_test/guilds/:guildId/voice-states/:userId'
+  app.put(voiceStatePath, async (c) => {
+    const { guildId, userId } = c.req.param()
+    const body = await c.req.json<TestVoiceStateRequest>()
+    const result = simulateVoiceState(db, guildId, userId, body)
+    return result.ok
+      ? c.json(result.state)
+      : c.json(
+          { message: '404: Not Found', code: 0, reason: result.reason },
+          404
+        )
+  })
+
+  // DELETE /_test/guilds/:guildId/voice-states/:userId — A member leaves
+  // their voice channel (VOICE_STATE_UPDATE)
+  app.delete(voiceStatePath, (c) => {
+    const { guildId, userId } = c.req.param()
+    return simulateVoiceLeave(db, guildId, userId)
+      ? c.body(null, 204)
+      : c.json({ message: '404: Not Found', code: 0 }, 404)
+  })
+
+  // PUT/DELETE /_test/guilds/:guildId/scheduled-events/:eventId/users/:userId
+  // — A user (un)subscribes to a scheduled event
+  // (GUILD_SCHEDULED_EVENT_USER_ADD / GUILD_SCHEDULED_EVENT_USER_REMOVE)
+  app.on(
+    ['PUT', 'DELETE'],
+    '/_test/guilds/:guildId/scheduled-events/:eventId/users/:userId',
+    (c) => {
+      const { guildId, eventId, userId } = c.req.param()
+      const isInterested = c.req.method === 'PUT'
+      return simulateEventInterest(db, guildId, eventId, userId, isInterested)
+        ? c.body(null, 204)
+        : c.json({ message: '404: Not Found', code: 0 }, 404)
+    }
+  )
 
   // POST /_test/guilds/:guildId/members — A user joins the guild
   // (GUILD_MEMBER_ADD)

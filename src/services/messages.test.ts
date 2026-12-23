@@ -44,7 +44,7 @@ describe('toMessageObject', () => {
       author,
       [],
       [],
-      [{ emoji: '👍', count: 2 }],
+      [{ emoji: { id: null, name: '👍' }, count: 2 }],
       'http://localhost:3000'
     )
     expect(obj.reactions).toHaveLength(1)

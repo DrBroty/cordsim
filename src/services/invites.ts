@@ -4,12 +4,17 @@
  * Provides CRUD operations for channel (guild) invites.
  */
 
+import {
+  AuditLogEvent,
+  // Used for compile-time type drift detection.
+  type APIInvite,
+} from 'discord-api-types/v10'
 import type { Database } from '../db'
+import { emitDispatch } from '../gateway/bus'
+import { diffChanges, recordAuditLog } from './audit-log'
 import { getUser, type UserObject } from './users'
 import { toDiscordTimestamp } from '../timestamp'
 import { TARGET_USERS_CSV_HEADER } from '../validators/invite-target-users'
-// Used for compile-time type drift detection.
-import type { APIInvite } from 'discord-api-types/v10'
 
 /**
  * Compile-time guard: ensures the safe-field subset of InviteObject is
@@ -171,6 +176,49 @@ function toInviteObject(db: Database, row: InviteRow): InviteObject | null {
   return invite
 }
 
+/** Invite properties reported in the audit log */
+const AUDITED_INVITE_KEYS = [
+  'code',
+  'channel_id',
+  'inviter_id',
+  'max_uses',
+  'uses',
+  'max_age',
+  'temporary',
+  'flags',
+]
+
+/**
+ * Logs a created or deleted invite. Its entry has no target, because an
+ * invite has no ID.
+ * @param db - Database
+ * @param invite - The invite
+ * @param isCreated - true if the invite was created, false if deleted
+ */
+function auditInvite(
+  db: Database,
+  invite: InviteObject,
+  isCreated: boolean
+): void {
+  if (invite.guild_id === null) return
+  const state = {
+    ...invite,
+    channel_id: invite.channel.id,
+    inviter_id: invite.inviter?.id,
+  }
+  recordAuditLog(db, {
+    guildId: invite.guild_id,
+    actionType: isCreated
+      ? AuditLogEvent.InviteCreate
+      : AuditLogEvent.InviteDelete,
+    changes: diffChanges(
+      AUDITED_INVITE_KEYS,
+      isCreated ? null : state,
+      isCreated ? state : null
+    ),
+  })
+}
+
 /** Characters used to generate invite codes (base62) */
 const INVITE_CODE_CHARS =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
@@ -279,6 +327,24 @@ export function createInvite(
   if (!invite) {
     throw new Error('Failed to build invite object after creation')
   }
+  emitDispatch({
+    event: 'INVITE_CREATE',
+    guildId: params.guildId ?? undefined,
+    channelId: params.channelId,
+    data: {
+      channel_id: params.channelId,
+      code,
+      created_at: invite.created_at,
+      ...(params.guildId !== null && { guild_id: params.guildId }),
+      ...(invite.inviter && { inviter: invite.inviter }),
+      max_age: invite.max_age,
+      max_uses: invite.max_uses,
+      temporary: invite.temporary,
+      uses: 0,
+      expires_at: invite.expires_at,
+    },
+  })
+  auditInvite(db, invite, true)
   return invite
 }
 
@@ -306,6 +372,17 @@ export function deleteInvite(db: Database, code: string): InviteObject | null {
   if (!row) return null
   const invite = toInviteObject(db, row)
   db.prepare('DELETE FROM invites WHERE code = ?').run(code)
+  emitDispatch({
+    event: 'INVITE_DELETE',
+    guildId: row.guild_id ?? undefined,
+    channelId: row.channel_id,
+    data: {
+      channel_id: row.channel_id,
+      ...(row.guild_id !== null && { guild_id: row.guild_id }),
+      code,
+    },
+  })
+  if (invite) auditInvite(db, invite, false)
   return invite
 }
 

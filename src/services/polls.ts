@@ -7,11 +7,11 @@
  */
 
 import type { Database } from '../db'
-import { gatewayBus } from '../gateway/bus'
+import { emitDispatch } from '../gateway/bus'
 import {
   getMessage,
   getGuildIdForChannel,
-  getDispatchMember,
+  emitMessageUpdate,
   type MessageObject,
 } from './messages'
 
@@ -154,6 +154,39 @@ export function getPollForMessage(
 }
 
 /**
+ * Announces an added or removed poll vote.
+ * @param db - Database
+ * @param event - Event name
+ * @param messageId - Message ID the poll is attached to
+ * @param answerId - Answer ID
+ * @param userId - Voting user's ID
+ */
+function emitPollVote(
+  db: Database,
+  event: 'MESSAGE_POLL_VOTE_ADD' | 'MESSAGE_POLL_VOTE_REMOVE',
+  messageId: string,
+  answerId: number,
+  userId: string
+): void {
+  const { channel_id: channelId } = db
+    .prepare('SELECT channel_id FROM messages WHERE id = ?')
+    .get(messageId) as { channel_id: string }
+  const guildId = getGuildIdForChannel(db, channelId)
+  emitDispatch({
+    event,
+    guildId,
+    channelId,
+    data: {
+      user_id: userId,
+      channel_id: channelId,
+      message_id: messageId,
+      ...(guildId !== undefined && { guild_id: guildId }),
+      answer_id: answerId,
+    },
+  })
+}
+
+/**
  * Injects a poll vote for testing (see `/_test/polls/:messageId/votes`).
  * @param db - Database
  * @param messageId - Message ID the poll is attached to
@@ -177,10 +210,39 @@ export function injectPollVote(
     .get(messageId, answerId)
   if (!answer) return 'UNKNOWN_ANSWER'
 
-  db.prepare(
-    'INSERT OR IGNORE INTO poll_votes (message_id, answer_id, user_id) VALUES (?, ?, ?)'
-  ).run(messageId, answerId, userId)
+  const { changes } = db
+    .prepare(
+      'INSERT OR IGNORE INTO poll_votes (message_id, answer_id, user_id) VALUES (?, ?, ?)'
+    )
+    .run(messageId, answerId, userId)
+  if (changes > 0) {
+    emitPollVote(db, 'MESSAGE_POLL_VOTE_ADD', messageId, answerId, userId)
+  }
   return 'OK'
+}
+
+/**
+ * Removes a poll vote for testing.
+ * @param db - Database
+ * @param messageId - Message ID the poll is attached to
+ * @param answerId - Answer ID the user voted for
+ * @param userId - Voting user's ID
+ * @returns true if the vote existed
+ */
+export function removePollVote(
+  db: Database,
+  messageId: string,
+  answerId: number,
+  userId: string
+): boolean {
+  const { changes } = db
+    .prepare(
+      'DELETE FROM poll_votes WHERE message_id = ? AND answer_id = ? AND user_id = ?'
+    )
+    .run(messageId, answerId, userId)
+  if (changes === 0) return false
+  emitPollVote(db, 'MESSAGE_POLL_VOTE_REMOVE', messageId, answerId, userId)
+  return true
 }
 
 /** User object shape embedded in a poll answer voters response */
@@ -296,16 +358,6 @@ export function expirePoll(
   const message = getMessage(db, messageId, baseUrl)
   if (!message) return 'UNKNOWN_MESSAGE'
 
-  const row = db
-    .prepare('SELECT channel_id, author_id FROM messages WHERE id = ?')
-    .get(messageId) as { channel_id: string; author_id: string }
-  const guildId = getGuildIdForChannel(db, row.channel_id)
-  gatewayBus.emit('message.update', {
-    guildId,
-    channelId: row.channel_id,
-    message: message as unknown as Record<string, unknown>,
-    member: getDispatchMember(db, guildId, row.author_id),
-  })
-
+  emitMessageUpdate(db, message)
   return message
 }

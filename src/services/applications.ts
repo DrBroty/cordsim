@@ -3,6 +3,8 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Database } from '../db'
+import { emitDispatch } from '../gateway/bus'
+import type { GatewayEventName } from '../gateway/events'
 import { generateSnowflake } from '../snowflake'
 
 /** Mutable fields accepted by the application profile endpoints. */
@@ -490,6 +492,24 @@ function toEntitlementObject(row: EntitlementRow): EntitlementObject {
   }
 }
 
+/**
+ * Announces a changed entitlement to its application.
+ * @param event - Event name
+ * @param entitlement - The entitlement
+ */
+function announceEntitlement(
+  event: GatewayEventName,
+  entitlement: EntitlementObject | null
+): void {
+  if (!entitlement) return
+  emitDispatch({
+    event,
+    applicationId: entitlement.application_id,
+    recipients: [entitlement.application_id],
+    data: { ...entitlement },
+  })
+}
+
 /** Creates a test entitlement when the SKU and owner belong to local state. */
 export function createEntitlement(
   db: Database,
@@ -526,7 +546,9 @@ export function createEntitlement(
   const row = db
     .prepare('SELECT * FROM entitlements WHERE application_id = ? AND id = ?')
     .get(applicationId, entitlementId) as EntitlementRow
-  return toEntitlementObject(row)
+  const entitlement = toEntitlementObject(row)
+  announceEntitlement('ENTITLEMENT_CREATE', entitlement)
+  return entitlement
 }
 
 /** Lists application entitlements using Discord query filters. */
@@ -591,12 +613,13 @@ export function deleteEntitlement(
   applicationId: string,
   entitlementId: string
 ): boolean {
-  return db.transaction(() => {
-    const result = db
-      .prepare('DELETE FROM entitlements WHERE application_id = ? AND id = ?')
-      .run(applicationId, entitlementId)
-    return result.changes > 0
-  })()
+  const entitlement = getEntitlement(db, applicationId, entitlementId)
+  if (!entitlement) return false
+  db.prepare(
+    'DELETE FROM entitlements WHERE application_id = ? AND id = ?'
+  ).run(applicationId, entitlementId)
+  announceEntitlement('ENTITLEMENT_DELETE', { ...entitlement, deleted: true })
+  return true
 }
 
 /** Marks an entitlement consumed and records its consumption transactionally. */
@@ -605,7 +628,7 @@ export function consumeEntitlement(
   applicationId: string,
   entitlementId: string
 ): boolean {
-  return db.transaction(() => {
+  const isConsumed = db.transaction(() => {
     const result = db
       .prepare(
         'UPDATE entitlements SET consumed = 1 WHERE application_id = ? AND id = ?'
@@ -617,6 +640,13 @@ export function consumeEntitlement(
     ).run(entitlementId)
     return true
   })()
+  if (isConsumed) {
+    announceEntitlement(
+      'ENTITLEMENT_UPDATE',
+      getEntitlement(db, applicationId, entitlementId)
+    )
+  }
+  return isConsumed
 }
 
 /** Converts a role connection metadata row into an API response. */

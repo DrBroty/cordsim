@@ -48,6 +48,8 @@ export const DiscordErrorCode = {
   FILE_TOO_LARGE: 50_045,
   // 160xxx — Threads
   THREAD_ALREADY_CREATED: 160_004,
+  // 200xxx — Auto Moderation
+  BLOCKED_BY_AUTO_MODERATION: 200_000,
 } as const
 
 /** Error response type */
@@ -114,7 +116,7 @@ export const ERROR_MESSAGES = {
   [DiscordErrorCode.UNKNOWN_APPLICATION_COMMAND]: 'Unknown Application Command',
   [DiscordErrorCode.UNKNOWN_BAN]: 'Unknown Ban',
   [DiscordErrorCode.MAX_PINS_REACHED]:
-    'Maximum number of pins reached for the channel (50)',
+    'Maximum number of pins reached for the channel (250)',
   [DiscordErrorCode.MAX_ROLES_REACHED]:
     'Maximum number of guild roles reached (250)',
   [DiscordErrorCode.MAX_WEBHOOKS_REACHED]:

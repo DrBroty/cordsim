@@ -1850,6 +1850,22 @@ async function pinMessage(
     204,
     `${pin ? 'Pin' : 'Unpin'} must return 204`
   )
+  if (state.pinned !== pin) {
+    const event = await requireDispatch(context, 'MESSAGE_UPDATE')
+    const eventData = requireRecord(
+      context,
+      event.d,
+      'MESSAGE_UPDATE must contain a message object'
+    )
+    expectValue(
+      context,
+      'gateway',
+      'MESSAGE_UPDATE carries the new pin state',
+      pin,
+      eventData.pinned
+    )
+    await requireDispatch(context, 'CHANNEL_PINS_UPDATE')
+  }
   state.pinned = pin
   await assertPinState(context, state)
 }

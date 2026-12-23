@@ -86,6 +86,8 @@ export const CHANNEL_LIMITS = {
   NAME_MAX: 100,
   TOPIC_MAX: 1024,
   RATE_LIMIT_PER_USER_MAX: 21_600,
+  BITRATE_MAX: 384_000,
+  USER_LIMIT_MAX: 10_000,
 } as const
 
 /** Channel update (PATCH) payload (unknown fields until validated) */
@@ -95,71 +97,20 @@ export interface ChannelUpdatePayload {
   nsfw?: unknown
   rate_limit_per_user?: unknown
   position?: unknown
+  bitrate?: unknown
+  user_limit?: unknown
+  permission_overwrites?: unknown
 }
 
 /**
- * Validates a channel update (PATCH) payload. When present: `name` must be a
- * non-empty string of at most `CHANNEL_LIMITS.NAME_MAX` characters, `topic` a
- * string of at most `CHANNEL_LIMITS.TOPIC_MAX` characters,
- * `rate_limit_per_user` an integer in
- * `[0, CHANNEL_LIMITS.RATE_LIMIT_PER_USER_MAX]`, and `position` a
- * non-negative integer. Fields are untrusted JSON, so each is type-checked at
- * runtime.
- * @param payload - Payload to validate
- * @returns Validation error map (empty when valid)
+ * Converts the type of a permission overwrite to a number. discord.py and
+ * others still send it as a string.
+ * @param type - Raw type
+ * @returns The numeric type; role when missing
  */
-export function validateChannelUpdate(
-  payload: ChannelUpdatePayload
-): ValidationErrors {
-  const errors: ValidationErrors = {}
-
-  if (payload.name !== undefined && payload.name !== null) {
-    if (typeof payload.name !== 'string') {
-      errors.name = { _errors: [typeError('string')] }
-    } else if (payload.name.length === 0) {
-      errors.name = { _errors: [requiredError()] }
-    } else if (payload.name.length > CHANNEL_LIMITS.NAME_MAX) {
-      errors.name = { _errors: [maxLengthError(CHANNEL_LIMITS.NAME_MAX)] }
-    }
-  }
-
-  if (payload.topic !== undefined && payload.topic !== null) {
-    if (typeof payload.topic !== 'string') {
-      errors.topic = { _errors: [typeError('string')] }
-    } else if (payload.topic.length > CHANNEL_LIMITS.TOPIC_MAX) {
-      errors.topic = { _errors: [maxLengthError(CHANNEL_LIMITS.TOPIC_MAX)] }
-    }
-  }
-
-  if (
-    payload.nsfw !== undefined &&
-    payload.nsfw !== null &&
-    typeof payload.nsfw !== 'boolean'
-  ) {
-    errors.nsfw = { _errors: [typeError('boolean')] }
-  }
-
-  validateOptionalIntBound(
-    payload.rate_limit_per_user,
-    CHANNEL_LIMITS.RATE_LIMIT_PER_USER_MAX,
-    'rate_limit_per_user',
-    errors
-  )
-  validateOptionalIntBound(
-    payload.position,
-    Number.MAX_SAFE_INTEGER,
-    'position',
-    errors
-  )
-
-  return errors
-}
-
-/** Permission overwrite request payload (unknown fields until validated) */
-export interface PermissionOverwritePayload {
-  type?: unknown
-  allow?: unknown
-  deny?: unknown
+function normalizeOverwriteType(type: unknown): unknown {
+  if (type === undefined || type === null) return 0
+  return type === '0' || type === '1' ? Number(type) : type
 }
 
 /**
@@ -225,6 +176,114 @@ export function validatePermissionOverwrite(
 }
 
 /**
+ * Checks a list of permission overwrites. Only `id` is required; a missing
+ * `type` means a role.
+ * @param value - Raw `permission_overwrites` value
+ * @returns True if the value is absent or a valid list
+ */
+export function areValidOverwrites(value: unknown): boolean {
+  if (value === undefined || value === null) return true
+  return (
+    Array.isArray(value) &&
+    value.every((item: unknown) => {
+      if (typeof item !== 'object' || item === null) return false
+      const overwrite = item as PermissionOverwritePayload & { id?: unknown }
+      return (
+        /^\d+$/.test(String(overwrite.id)) &&
+        Object.keys(
+          validatePermissionOverwrite({
+            ...overwrite,
+            type: normalizeOverwriteType(overwrite.type),
+          })
+        ).length === 0
+      )
+    })
+  )
+}
+
+/**
+ * Validates a channel update (PATCH) payload. When present: `name` must be a
+ * non-empty string of at most `CHANNEL_LIMITS.NAME_MAX` characters, `topic` a
+ * string of at most `CHANNEL_LIMITS.TOPIC_MAX` characters,
+ * `rate_limit_per_user` an integer in
+ * `[0, CHANNEL_LIMITS.RATE_LIMIT_PER_USER_MAX]`, and `position` a
+ * non-negative integer. Fields are untrusted JSON, so each is type-checked at
+ * runtime.
+ * @param payload - Payload to validate
+ * @returns Validation error map (empty when valid)
+ */
+export function validateChannelUpdate(
+  payload: ChannelUpdatePayload
+): ValidationErrors {
+  const errors: ValidationErrors = {}
+
+  if (payload.name !== undefined && payload.name !== null) {
+    if (typeof payload.name !== 'string') {
+      errors.name = { _errors: [typeError('string')] }
+    } else if (payload.name.length === 0) {
+      errors.name = { _errors: [requiredError()] }
+    } else if (payload.name.length > CHANNEL_LIMITS.NAME_MAX) {
+      errors.name = { _errors: [maxLengthError(CHANNEL_LIMITS.NAME_MAX)] }
+    }
+  }
+
+  if (payload.topic !== undefined && payload.topic !== null) {
+    if (typeof payload.topic !== 'string') {
+      errors.topic = { _errors: [typeError('string')] }
+    } else if (payload.topic.length > CHANNEL_LIMITS.TOPIC_MAX) {
+      errors.topic = { _errors: [maxLengthError(CHANNEL_LIMITS.TOPIC_MAX)] }
+    }
+  }
+
+  if (
+    payload.nsfw !== undefined &&
+    payload.nsfw !== null &&
+    typeof payload.nsfw !== 'boolean'
+  ) {
+    errors.nsfw = { _errors: [typeError('boolean')] }
+  }
+
+  validateOptionalIntBound(
+    payload.rate_limit_per_user,
+    CHANNEL_LIMITS.RATE_LIMIT_PER_USER_MAX,
+    'rate_limit_per_user',
+    errors
+  )
+  validateOptionalIntBound(
+    payload.position,
+    Number.MAX_SAFE_INTEGER,
+    'position',
+    errors
+  )
+  validateOptionalIntBound(
+    payload.bitrate,
+    CHANNEL_LIMITS.BITRATE_MAX,
+    'bitrate',
+    errors
+  )
+  validateOptionalIntBound(
+    payload.user_limit,
+    CHANNEL_LIMITS.USER_LIMIT_MAX,
+    'user_limit',
+    errors
+  )
+  if (!areValidOverwrites(payload.permission_overwrites)) {
+    errors.permission_overwrites = {
+      _errors: [typeError('array of permission overwrites')],
+    }
+  }
+
+  return errors
+}
+
+/** Permission overwrite request payload (unknown fields until validated) */
+export interface PermissionOverwritePayload {
+  type?: unknown
+  allow?: unknown
+  deny?: unknown
+}
+
+/**
  * Converts a validated bitfield value (a non-negative integer, a numeric
  * string, or null/undefined) into its stored string form (default "0").
  * @param value - Validated bitfield value
@@ -251,6 +310,25 @@ export function normalizePermissionOverwrite(
     allow: bitfieldToString(payload.allow),
     deny: bitfieldToString(payload.deny),
   }
+}
+
+/**
+ * Converts a validated list of permission overwrites into stored form.
+ * @param value - List accepted by {@link areValidOverwrites}
+ * @returns The overwrites, or undefined when none were sent
+ */
+export function normalizeChannelOverwrites(
+  value: unknown
+): { id: string; type: number; allow: string; deny: string }[] | undefined {
+  return Array.isArray(value)
+    ? value.map((item: PermissionOverwritePayload & { id: unknown }) => ({
+        id: String(item.id),
+        ...normalizePermissionOverwrite({
+          ...item,
+          type: normalizeOverwriteType(item.type),
+        }),
+      }))
+    : undefined
 }
 
 /** Voice channel status limit (from the Discord spec) */
