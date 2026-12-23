@@ -11,6 +11,7 @@ coverage
 
 # Local databases and data directory
 *.db
+*.rdb
 /data
 
 # Environment files (may contain secrets)
