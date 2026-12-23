@@ -7,6 +7,29 @@ Use them to set up your test environment, inspect data, and reset state.
 
 ---
 
+## `X-Cordsim-User` — Send a request as a user
+
+Bots cannot do everything a user can, and much of what a bot reacts to is
+done by users: a moderator bans somebody, a member deletes a message. Add the
+header `X-Cordsim-User: <user ID>` to any regular API request to have it done
+by that user instead of the bot whose token is sent.
+
+```bash
+curl -X PUT http://localhost:3000/api/v10/guilds/222222222222222222/bans/666666666666666666 \
+  -H "Authorization: Bot mytoken" \
+  -H "X-Cordsim-User: 555555555555555555" \
+  -H "X-Audit-Log-Reason: Spam"
+```
+
+The bot receives `GUILD_BAN_ADD`, `GUILD_MEMBER_REMOVE` and a
+`GUILD_AUDIT_LOG_ENTRY_CREATE` that names the user as the one who banned.
+A message posted this way is written by the user and checked by AutoMod.
+
+The user must exist (for example created via `POST /_test/users`), otherwise
+the request fails with `400`.
+
+---
+
 ## `POST /_test/setup` — Create an environment
 
 Registers a Bot, Guilds, and Channels in one call.  
@@ -196,6 +219,10 @@ Returns the created message object (same shape as
 | `content`   | ✅       | Message content.                                                                                                     |
 | `author.id` | ✅       | ID of a user already registered via `POST /_test/users` (or any other existing user). Returns `404` if unregistered. |
 
+If an AutoMod rule blocks the message, the answer is `400` with code `200000`
+and the bot receives `AUTO_MODERATION_ACTION_EXECUTION` (see
+[AutoMod](#automod)).
+
 ---
 
 ## `POST /_test/interactions` — Simulate an interaction
@@ -369,6 +396,47 @@ or for `DELETE` `not_found` when the user has not reacted with that emoji).
 
 ---
 
+## `PUT /_test/guilds/:guildId/voice-states/:userId` — A user joins or changes voice
+
+Connects a member to a voice or stage channel, moves them or changes their
+own voice settings, and dispatches `VOICE_STATE_UPDATE`. `DELETE` on the same
+path disconnects them (`204`, or `404` when they are not connected).
+
+```bash
+curl -X PUT http://localhost:3000/_test/guilds/222222222222222222/voice-states/555555555555555555 \
+  -H "Content-Type: application/json" \
+  -d '{"channel_id": "777777777777777777", "self_mute": true}'
+```
+
+| Field         | Required | Description                                                   |
+| ------------- | -------- | ------------------------------------------------------------- |
+| `channel_id`  | —        | Voice or stage channel. Omitted: stays in the current channel |
+| `self_mute`   | —        | User muted themselves                                         |
+| `self_deaf`   | —        | User deafened themselves                                      |
+| `self_stream` | —        | User is streaming                                             |
+| `self_video`  | —        | User's camera is on                                           |
+
+**Response**: `200` with the voice state. `404` with `reason`
+(`unknown_member`, `unknown_channel`), or when the member is not connected
+and `channel_id` is missing.
+
+Bots join a voice channel through the Gateway (opcode 4). They receive
+`VOICE_STATE_UPDATE` and `VOICE_SERVER_UPDATE`; its `endpoint` is always
+`null`, which Discord documents as "voice server not available yet", since
+Cordsim has no voice server.
+
+---
+
+## `PUT /_test/guilds/:guildId/scheduled-events/:eventId/users/:userId` — A user is interested in an event
+
+Marks a member as interested in a scheduled event and dispatches
+`GUILD_SCHEDULED_EVENT_USER_ADD`. `DELETE` on the same path takes it back
+(`GUILD_SCHEDULED_EVENT_USER_REMOVE`).
+
+**Response**: `204`. `404` for an unknown event or member.
+
+---
+
 ## `POST /_test/polls/:messageId/votes` — Inject a poll vote
 
 Registers a vote from a pre-registered user (typically one created via
@@ -389,6 +457,29 @@ curl -X POST http://localhost:3000/_test/polls/1513052391153471489/votes \
 | `user_id`   | ✅       | ID of a user already registered via `POST /_test/users` (or any other existing user). |
 
 **Response**: `204 No Content` on success. `404` (`{"message": "404: Not Found", "code": 0}`) when the message has no poll, or the answer ID does not exist on it. `400` (`{"message": "400: Bad Request", "code": 0}`) when `answer_id` or `user_id` is missing.
+
+`DELETE /_test/polls/:messageId/votes/:answerId/:userId` takes a vote back
+(`MESSAGE_POLL_VOTE_REMOVE`): `204`, or `404` when there is no such vote.
+
+---
+
+## AutoMod
+
+Rules created via `POST /guilds/:guildId/auto-moderation/rules` are applied to
+messages users write or edit, and to the names of members who join or change
+their nickname. As on Discord, bots and members with `MANAGE_GUILD` or
+`ADMINISTRATOR` are never checked.
+
+Keywords, wildcards, regular expressions, allow lists, exemptions and the
+mention limit work as documented by Discord. Discord does not publish its
+spam detection and its preset word lists, so Cordsim uses stand-in words:
+
+| Rule                          | Triggered by             |
+| ----------------------------- | ------------------------ |
+| `SPAM` (type 3)               | `cordsim-spam`           |
+| Preset `PROFANITY` (1)        | `cordsim-profanity`      |
+| Preset `SEXUAL_CONTENT` (2)   | `cordsim-sexual-content` |
+| Preset `SLURS` (3)            | `cordsim-slur`           |
 
 ---
 

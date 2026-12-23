@@ -10,6 +10,7 @@
     "node_modules",
     "dist",
     "src/**/*.test.ts",
+    "src/test-gateway-scenario.ts",
     "src/test-helpers.ts",
     "src/model-based-*.ts"
   ]

@@ -225,7 +225,7 @@ export interface MessageObject {
   pinned: boolean
   type: number
   flags: number
-  message_reference?: { message_id: string }
+  message_reference?: { type: number; channel_id: string; message_id: string }
   /** Webhook ID when the message was sent via a webhook */
   webhook_id?: string
   /** Poll attached to the message (omitted when the message has no poll) */
@@ -325,7 +325,11 @@ export function toMessageObject(
     type: row.type,
     flags: row.flags,
     ...(row.referenced_message_id && {
-      message_reference: { message_id: row.referenced_message_id },
+      message_reference: {
+        type: 0,
+        channel_id: row.channel_id,
+        message_id: row.referenced_message_id,
+      },
     }),
     // Add webhook_id to messages sent via webhook (author_id = webhook ID)
     ...(row.author_token === 'webhook' && { webhook_id: row.author_id }),
@@ -545,18 +549,19 @@ function isWebhookMessage(authorToken: string | null): boolean {
  * @param db - Database
  * @param guildId - Guild ID the message's channel belongs to, if any
  * @param authorId - Message author's user ID
- * @returns Guild member object, or undefined when not applicable
+ * @returns Partial guild member object, or undefined when not applicable
  */
 function dispatchMemberFor(
   db: Database,
   guildId: string | undefined,
   authorId: string
 ): Record<string, unknown> | undefined {
-  return guildId
-    ? ((getGuildMember(db, guildId, authorId) as Record<
-        string,
-        unknown
-      > | null) ?? undefined)
+  const member = guildId && getGuildMember(db, guildId, authorId)
+  // The user is already part of the message, so Discord leaves it out here.
+  return member
+    ? Object.fromEntries(
+        Object.entries(member).filter(([key]) => key !== 'user')
+      )
     : undefined
 }
 
@@ -583,8 +588,8 @@ function toEventMessage(
   return {
     ...message,
     mentions: message.mentions.map((user) => {
-      const found = getGuildMember(db, guildId, user.id)
-      return found ? { ...user, member: { ...found, user: undefined } } : user
+      const member = dispatchMemberFor(db, guildId, user.id)
+      return member ? { ...user, member } : user
     }),
   }
 }
@@ -821,11 +826,14 @@ export function deleteMessage(
     channelId: target.channel_id,
     messageId,
   })
-  // Users deleting their own messages, and webhook messages, are not logged.
+  // Discord only logs users deleting somebody else's message, not bots.
+  const actor = currentActor()
   if (
     guildId !== undefined &&
+    actor !== undefined &&
+    target.author_id !== actor.userId &&
     target.author_token !== 'webhook' &&
-    target.author_id !== currentActor()?.userId
+    db.prepare('SELECT 1 FROM users WHERE id = ? AND bot = 0').get(actor.userId)
   ) {
     recordAuditLog(db, {
       guildId,

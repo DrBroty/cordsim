@@ -15,6 +15,7 @@ import {
   type GuildUpdateParams,
 } from '../services/guilds'
 import { getGuildChannels, createGuildChannel } from '../services/channels'
+import { getViewableChannelIds } from '../services/guild-access'
 import { getGuildWebhooks } from '../services/webhooks'
 import {
   validateChannelCreate,
@@ -25,6 +26,7 @@ import {
 } from '../validators/guild'
 import { normalizeChannelOverwrites } from '../validators/channel'
 import { requireEntity, parseJsonBody } from '../lib/route-helpers'
+import type { AppEnv } from '../middleware/auth'
 import { createGuildRoleRoutes } from './guild-roles'
 import { createGuildMemberRoutes } from './guild-members'
 import { createGuildEmojiRoutes } from './guild-emojis'
@@ -36,8 +38,8 @@ import { createGuildInviteRoutes } from './guild-invites'
  * @param db - Database
  * @returns Hono router instance
  */
-export function createGuildRoutes(db: Database): Hono {
-  const app = new Hono()
+export function createGuildRoutes(db: Database): Hono<AppEnv> {
+  const app = new Hono<AppEnv>()
 
   // GET /guilds/:guildId — Retrieve guild information
   app.get('/guilds/:guildId', (c) => {
@@ -112,8 +114,12 @@ export function createGuildRoutes(db: Database): Hono {
     )
     if (guild instanceof Response) return guild
 
+    // Discord leaves out the channels the requesting user cannot view.
     const channels = getGuildChannels(db, guildId)
-    return c.json(channels)
+    const userId = c.get('bot')?.user_id
+    if (userId === undefined) return c.json(channels)
+    const viewable = getViewableChannelIds(db, guildId, userId)
+    return c.json(channels.filter(({ id }) => viewable.has(id)))
   })
 
   // POST /guilds/:guildId/channels — Create a channel in a guild

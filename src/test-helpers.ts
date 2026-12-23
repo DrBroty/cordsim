@@ -448,12 +448,6 @@ export function createContractFixture(db: Database): ContractFixture {
       name TEXT,
       deleted INTEGER NOT NULL DEFAULT 0
     );
-    CREATE TABLE IF NOT EXISTS guild_prune_runs (
-      id TEXT PRIMARY KEY,
-      guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
-      days INTEGER NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
     CREATE TABLE IF NOT EXISTS guild_incident_actions (
       guild_id TEXT PRIMARY KEY REFERENCES guilds(id) ON DELETE CASCADE,
       invites_disabled_until TEXT,

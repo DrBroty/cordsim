@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { Context, MiddlewareHandler } from 'hono'
 import type { Database } from '../db'
-import { DiscordErrorCode, validationError } from '../errors'
+import { discordError, DiscordErrorCode, validationError } from '../errors'
 import type { AppEnv } from '../middleware/auth'
 import { parseAuditLogReason } from '../lib/request-actor'
 import { parseJsonBody } from '../lib/route-helpers'
@@ -39,6 +39,7 @@ import {
 import { validateAutoModerationRule } from '../validators/auto-moderation'
 import { listVoiceRegions } from '../services/catalog'
 import { getGuildEmojis } from '../services/guild-emojis'
+import { deleteGuildIntegration } from '../services/integrations'
 import { getActiveThreadsForUser } from '../services/threads'
 import {
   createGuildScheduledEvent,
@@ -381,6 +382,7 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
     return c.json(
       getAuditLog(db, guildId, {
         userId: c.req.query('user_id'),
+        targetId: c.req.query('target_id'),
         actionType: actionType === undefined ? undefined : Number(actionType),
         before: c.req.query('before'),
         after: c.req.query('after'),
@@ -534,10 +536,16 @@ export function createGuildAdvancedRoutes(db: Database): Hono<AppEnv> {
     const { guildId, integrationId } = c.req.param()
     const access = requireGuildAccess(c, db, guildId)
     if (access instanceof Response) return access
-    db.prepare(
-      'UPDATE guild_integrations SET deleted = 1 WHERE guild_id = ? AND id = ?'
-    ).run(guildId, integrationId)
-    return c.body(null, 204)
+    return deleteGuildIntegration(db, guildId, integrationId)
+      ? c.body(null, 204)
+      : c.json(
+          discordError(
+            DiscordErrorCode.UNKNOWN_INTEGRATION,
+            'Unknown Integration',
+            404
+          ).body,
+          404
+        )
   })
 
   app.get('/guilds/:guildId/members/search', (c) => {

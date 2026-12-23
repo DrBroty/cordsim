@@ -256,6 +256,7 @@ export function recordAuditLog(
 /** Filters accepted by `GET /guilds/{guild.id}/audit-logs` */
 export interface AuditLogQuery {
   userId?: string
+  targetId?: string
   actionType?: number
   before?: string
   after?: string
@@ -278,6 +279,7 @@ export function getAuditLogEntries(
   const values: (string | number)[] = [guildId]
   const filters: [string, string | number | undefined][] = [
     ['user_id = ?', query.userId],
+    ['target_id = ?', query.targetId],
     ['action_type = ?', query.actionType],
     ['CAST(id AS INTEGER) < CAST(? AS INTEGER)', query.before],
     ['CAST(id AS INTEGER) > CAST(? AS INTEGER)', query.after],

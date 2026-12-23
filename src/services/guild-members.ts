@@ -507,7 +507,9 @@ export function updateGuildMember(
 
   const updated = getGuildMember(db, guildId, userId)
   if (!updated) return null
-  announceMemberUpdate(db, guildId, before, updated, isAudited)
+  if (JSON.stringify(updated) !== JSON.stringify(before)) {
+    announceMemberUpdate(db, guildId, before, updated, isAudited)
+  }
   if (updated.mute !== before.mute || updated.deaf !== before.deaf) {
     syncServerMuteState(db, guildId, userId)
   }
